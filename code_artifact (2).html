@@ -1,0 +1,3087 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>מערכת שיבוץ קווי שירות יומי</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: 'Heebo', sans-serif; background: #f8fafc; color: #0f172a; }
+    #drag-row:active { cursor: grabbing; }
+    .drag-over-row { outline: 2px dashed #2563eb; background-color: #eff6ff !important; }
+    .drag-over-tab { background-color: #dbeafe !important; border-color: #2563eb !important; color: #1d4ed8 !important; }
+    #map-panel { height: 470px; width: 100%; border-radius: 1rem; overflow: hidden; z-index: 1; background: #a3ccff; }
+    .fault-notes-cell { position: relative; }
+    .fault-notes-tooltip {
+      display: none;
+      position: fixed;
+      z-index: 60;
+      max-width: min(440px, 90vw);
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 0.75rem;
+      padding: 0.65rem 0.85rem;
+      font-size: 12px;
+      line-height: 1.5;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+      pointer-events: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .gmaps-city-label { background: transparent !important; border: none !important; }
+    .gmaps-city-pill {
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(15, 23, 42, 0.16);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.14);
+      border-radius: 999px;
+      padding: 1px 7px;
+      font-family: 'Heebo', sans-serif;
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #1e293b;
+      white-space: nowrap;
+      transform: translate(-50%, -135%);
+    }
+    .gmaps-hw-badge {
+      background: #fef08a;
+      border: 1px solid #ca8a04;
+      color: #422006;
+      border-radius: 4px;
+      padding: 0 4px;
+      font-family: 'Heebo', sans-serif;
+      font-size: 9px;
+      font-weight: 900;
+      white-space: nowrap;
+      transform: translate(-50%, -50%);
+    }
+    @media print {
+      .no-print { display: none !important; }
+      #print-header { display: block !important; }
+      body { background: #fff !important; }
+      .print-card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; }
+      body.print-single-tab .summary-only-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+    <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center shadow-sm">
+          <i data-lucide="route" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">מערכת שיבוץ קווי שירות יומי</h1>
+          <p class="text-xs text-slate-500">תעדוף SLA לפי Days From Last Activity Date • נסיעות + עבודה • מוכן לנציגת תיאום</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label for="excel-upload" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+          <span>העלה דוח אקסל</span>
+        </label>
+        <input id="excel-upload" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+
+        <button id="btn-build-routes" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+          <span>בנה קווים חכם</span>
+        </button>
+
+        <button id="btn-export-xlsx" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          <span>ייצוא לאקסל</span>
+        </button>
+
+        <button id="btn-export-json" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer" title="הורד קובץ גיבוי מלא">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>גיבוי JSON</span>
+        </button>
+
+        <label for="json-import" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs sm:text-sm font-bold transition cursor-pointer" title="שחזר קובץ גיבוי JSON">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+          <span>שחזור JSON</span>
+        </label>
+        <input id="json-import" type="file" accept=".json" class="hidden" />
+
+        <button id="btn-reset-all" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-rose-50 border border-slate-200 text-rose-600 text-xs sm:text-sm font-bold transition cursor-pointer">
+          <i data-lucide="trash-2" class="w-4 h-4"></i>
+          <span>איפוס</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+
+    <!-- Print Header -->
+    <div id="print-header" class="border-b-2 border-slate-800 pb-3 mb-2"></div>
+
+    <!-- Dropzone & Settings Bar -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 no-print">
+      <!-- Compact Dropzone Button -->
+      <div id="dropzone" class="lg:col-span-2 bg-gradient-to-br from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white rounded-2xl px-3.5 py-2.5 flex items-center justify-center gap-2 transition cursor-pointer shadow-sm self-start lg:self-stretch" title="גרור קובץ אקסל לכאן או לחץ לבחירה">
+        <i data-lucide="file-spreadsheet" class="w-4 h-4 shrink-0"></i>
+        <div class="min-w-0 text-right">
+          <div class="text-xs font-black leading-tight truncate">העלאת אקסל</div>
+          <div id="file-status" class="text-[10px] text-blue-100 truncate">ממתין לאקסל • לחץ/גרור</div>
+        </div>
+      </div>
+
+      <!-- Config Card -->
+      <div class="lg:col-span-10 bg-white border border-slate-200 rounded-2xl p-4 flex flex-col gap-3 shadow-xs">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <div>
+              <label for="cfg-start-time" class="block text-[11px] font-bold text-slate-500 mb-0.5">שעת לקוח ראשון</label>
+              <div class="flex items-center gap-1">
+                <input id="cfg-start-time" type="time" value="09:00" class="rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+                <button type="button" data-quick-time="09:00" class="px-2 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer">09:00</button>
+                <button type="button" data-quick-time="08:30" class="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-[11px] font-bold text-amber-800 cursor-pointer">08:30 חריג</button>
+              </div>
+            </div>
+
+            <div>
+              <label for="cfg-sla-days" class="block text-[11px] font-bold text-slate-500 mb-0.5">תקרת SLA (ימים)</label>
+              <input id="cfg-sla-days" type="number" min="1" max="30" value="10" class="w-20 rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+
+            <label class="inline-flex items-center gap-2 pt-4 cursor-pointer select-none">
+              <input id="cfg-muhammad-auto" type="checkbox" checked class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500" />
+              <span class="text-xs font-bold text-slate-700">הפרדה אוטומטית של מוחמד</span>
+            </label>
+
+            <div>
+              <label for="cfg-traffic-factor" class="block text-[11px] font-bold text-slate-500 mb-0.5">מקדם פקקים/עומס</label>
+              <select id="cfg-traffic-factor" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="1">רגיל (x1.0)</option>
+                <option value="1.15">עומס בינוני (x1.15)</option>
+                <option value="1.3">עומס כבד (x1.3)</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="cfg-shift-end" class="block text-[11px] font-bold text-slate-500 mb-0.5">יעד סיום יום</label>
+              <input id="cfg-shift-end" type="time" value="17:30" class="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+
+            <div>
+              <label for="cfg-max-massage" class="block text-[11px] font-bold text-slate-500 mb-0.5">מקס' עיסוי/קו</label>
+              <input id="cfg-max-massage" type="number" min="1" max="10" value="3" class="w-16 rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+
+          <div class="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+            ישראל ויוסף יוצאים מ<strong>ראש העין</strong> • ניסים דינמי (<strong>חריש / ראש העין</strong>)
+          </div>
+        </div>
+
+        <!-- Estimated Work Durations Row -->
+        <div class="flex flex-wrap items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+          <span class="text-[11px] font-extrabold text-slate-600 ml-1">זמני עבודה משוערים (דק'):</span>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span>כורסת עיסוי</span>
+            <input id="cfg-dur-massage" type="number" min="10" max="240" value="60" class="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span>כורסא</span>
+            <input id="cfg-dur-armchair" type="number" min="10" max="240" value="15" class="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span>ספה</span>
+            <input id="cfg-dur-sofa" type="number" min="10" max="240" value="20" class="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span>כסאות</span>
+            <input id="cfg-dur-chairs" type="number" min="10" max="240" value="15" class="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+            <span>בדיקה</span>
+            <input id="cfg-dur-check" type="number" min="10" max="240" value="10" class="w-14 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500" />
+          </label>
+        </div>
+
+        <!-- Per-Tech Target Stops & Optional Zone Preference -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <div class="flex flex-col gap-1.5">
+            <label for="cfg-max-nissim" class="block text-[11px] font-bold text-blue-800">ניסים (נקודות / אזורים אופציונליים)</label>
+            <div class="flex items-center gap-1.5">
+              <input id="cfg-max-nissim" type="number" min="0" max="20" value="10" class="w-16 rounded-lg border border-blue-200 bg-white px-2 py-1 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none" />
+              <div id="cfg-zones-nissim" class="flex-1 flex flex-wrap gap-1 bg-white border border-blue-200 rounded-lg p-1.5 max-h-24 overflow-y-auto text-[11px]"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label for="cfg-max-israel" class="block text-[11px] font-bold text-indigo-800">ישראל (נקודות / אזורים אופציונליים)</label>
+            <div class="flex items-center gap-1.5">
+              <input id="cfg-max-israel" type="number" min="0" max="20" value="10" class="w-16 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none" />
+              <div id="cfg-zones-israel" class="flex-1 flex flex-wrap gap-1 bg-white border border-indigo-200 rounded-lg p-1.5 max-h-24 overflow-y-auto text-[11px]"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label for="cfg-max-yosef" class="block text-[11px] font-bold text-violet-800">יוסף (נקודות / אזורים אופציונליים)</label>
+            <div class="flex items-center gap-1.5">
+              <input id="cfg-max-yosef" type="number" min="0" max="20" value="10" class="w-16 rounded-lg border border-violet-200 bg-white px-2 py-1 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-violet-500 outline-none" />
+              <div id="cfg-zones-yosef" class="flex-1 flex flex-wrap gap-1 bg-white border border-violet-200 rounded-lg p-1.5 max-h-24 overflow-y-auto text-[11px]"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Strip -->
+    <section id="kpi-strip" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 no-print"></section>
+
+    <!-- Tabs & Action Toolbar -->
+    <section class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden print-card">
+      <div class="px-4 pt-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div id="tabs-bar" class="flex flex-wrap items-center gap-1.5"></div>
+
+        <div class="flex flex-wrap items-center gap-2 pb-2.5">
+          <button id="btn-add-urgent" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+            <span>הוסף לקוח דחוף / אילוץ</span>
+          </button>
+          <button id="btn-save-snapshot" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+            <span>שמור Snapshot</span>
+          </button>
+          <button id="btn-restore-snapshot" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-100/70 hover:bg-amber-200/70 border border-amber-300 text-amber-950 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="history" class="w-3.5 h-3.5"></i>
+            <span>שחזר Snapshot</span>
+          </button>
+          <button id="btn-toggle-map" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <i data-lucide="map" class="w-3.5 h-3.5"></i>
+            <span>מפה חיה</span>
+          </button>
+          <button id="btn-copy-exec-wa" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <i data-lucide="clipboard-list" class="w-3.5 h-3.5"></i>
+            <span>דוח הנהלה</span>
+          </button>
+          <button id="btn-export-pdf-tab" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <i data-lucide="file-down" class="w-3.5 h-3.5"></i>
+            <span>PDF קו נוכחי</span>
+          </button>
+          <button id="btn-export-pdf-all" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            <i data-lucide="files" class="w-3.5 h-3.5"></i>
+            <span>PDF כל הקווים</span>
+          </button>
+          <button id="btn-reverse-route" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+            <span>הפוך קו</span>
+          </button>
+          <button id="btn-recalc-travel" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>חשב נסיעות מחדש</span>
+          </button>
+          <button id="btn-sync-maps" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+            <span>סנכרן מרחקים ממפות</span>
+          </button>
+          <button id="btn-copy-wa" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer">
+            <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+            <span>העתק לוואטסאפ</span>
+          </button>
+          <a id="btn-open-gmaps" href="#" target="_blank" rel="noopener noreferrer" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition">
+            <i data-lucide="map-pinned" class="w-3.5 h-3.5"></i>
+            <span>פתח בגוגל מפות</span>
+          </a>
+          <button id="btn-print" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+            <span>הדפסה</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tech Route Banner -->
+      <div id="route-banner" class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs"></div>
+
+      <!-- Diff & Snapshot Alerts Strip -->
+      <div id="diff-strip" class="hidden px-4 py-2 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs no-print"></div>
+
+      <!-- Search & Filter Bar -->
+      <div id="filter-bar" class="px-4 py-2.5 bg-white border-b border-slate-100 flex flex-wrap items-center gap-3 no-print">
+        <div class="relative flex-1 min-w-[220px]">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2"></i>
+          <input id="search-input" type="text" placeholder="חיפוש לפי לקוח, עיר, רחוב, טלפון, מספר פניה / SAP או הערות..." class="w-full pr-9 pl-3 py-1.5 rounded-xl border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <select id="filter-sla" class="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500">
+          <option value="all">כל רמות ה-SLA</option>
+          <option value="breach">חריגת SLA (10+ ימים)</option>
+          <option value="warning">קרוב לחריגה (7-9 ימים)</option>
+          <option value="ok">תקין (0-6 ימים)</option>
+        </select>
+        <button id="btn-filter-issues" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100 text-rose-800 text-xs sm:text-sm font-bold transition cursor-pointer">
+          <i data-lucide="alert-circle" class="w-4 h-4"></i>
+          <span>בעיות נתונים בלבד</span>
+        </button>
+      </div>
+
+      <!-- Dynamic Tab Content -->
+      <div id="tab-content" class="p-4"></div>
+
+      <!-- Live Map View Container -->
+      <div id="map-wrapper" class="hidden p-4 border-t border-slate-200 bg-slate-50 no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <span class="px-2 py-1 rounded-full bg-blue-100 text-blue-800 border border-blue-200">● ניסים (כחול)</span>
+            <span class="px-2 py-1 rounded-full bg-violet-100 text-violet-800 border border-violet-200">● ישראל (סגול)</span>
+            <span class="px-2 py-1 rounded-full bg-teal-100 text-teal-800 border border-teal-200">● יוסף (טורקיז)</span>
+            <span class="px-2 py-1 rounded-full bg-orange-100 text-orange-800 border border-orange-200">● מוחמד (כתום)</span>
+            <span class="px-2 py-1 rounded-full bg-slate-200 text-slate-700 border border-slate-300">● יתרה להמשך (אפור)</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="map-layer-status" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-600">מצב מפה: מוכן</span>
+            <select id="map-provider-select" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700">
+              <option value="local">גוגל מפות — ארץ ישראל (מומלץ, ללא 403)</option>
+              <option value="auto">אוטומטי (Carto → Esri → ארץ ישראל)</option>
+              <option value="carto">Carto נקי</option>
+              <option value="esri">Esri רחובות</option>
+            </select>
+            <button id="btn-reload-map" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer">רענן מפה</button>
+            <button id="btn-close-map" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer">סגור מפה</button>
+          </div>
+        </div>
+        <div id="map-panel" class="border border-slate-300 shadow-inner"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Fill-Gap / Replacement Modal -->
+  <div id="fill-gap-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <h3 class="text-base font-extrabold text-slate-800 flex items-center gap-2">
+          <i data-lucide="radar" class="w-5 h-5 text-cyan-600"></i>
+          <span>חלופות קרובות מהיתרה (עד 15 ק"מ)</span>
+        </h3>
+        <button id="btn-close-fill-gap" type="button" class="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="fill-gap-subtitle" class="text-xs text-slate-600"></div>
+      <div id="fill-gap-list" class="flex flex-col gap-2 max-h-80 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- Urgent / Constraint Customer Modal -->
+  <div id="urgent-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl p-5 flex flex-col gap-3.5">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
+          <i data-lucide="plus-circle" class="w-5 h-5 text-rose-600"></i>
+          <span>הוסף לקוח דחוף / אילוץ</span>
+        </h3>
+        <button id="btn-close-urgent" type="button" class="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Quick Lookup from Loaded Report -->
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="urg-lookup-ticket" list="report-tickets-list" type="text" placeholder="טען קיים לפי מספר פניה או SAP..." class="flex-1 min-w-[190px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+          <datalist id="report-tickets-list"></datalist>
+          <button id="btn-apply-ticket-lookup" type="button" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">טען מהדוח</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select id="urg-lookup-area" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700">
+            <option value="">בחר אזור מהדוח...</option>
+          </select>
+          <select id="urg-lookup-city" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700">
+            <option value="">בחר יישוב מהדוח...</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div>
+          <label for="urg-ticket" class="block font-bold text-slate-600 mb-1">מספר פניה</label>
+          <input id="urg-ticket" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="urg-tech" class="block font-bold text-slate-600 mb-1">שיוך לטכנאי</label>
+          <select id="urg-tech" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-800">
+            <option value="nissim">ניסים</option>
+            <option value="israel">ישראל</option>
+            <option value="yosef">יוסף</option>
+            <option value="muhammad">מוחמד</option>
+            <option value="backlog">יתרה להמשך</option>
+          </select>
+        </div>
+        <div>
+          <label for="urg-name" class="block font-bold text-slate-600 mb-1">שם לקוח *</label>
+          <input id="urg-name" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="urg-phone" class="block font-bold text-slate-600 mb-1">טלפון</label>
+          <input id="urg-phone" type="text" dir="ltr" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="urg-city" class="block font-bold text-slate-600 mb-1">עיר *</label>
+          <input id="urg-city" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="urg-street" class="block font-bold text-slate-600 mb-1">רחוב</label>
+          <input id="urg-street" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-semibold outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label for="urg-window" class="block font-bold text-slate-600 mb-1">חלון זמן</label>
+          <select id="urg-window" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold text-slate-700">
+            <option value="any">כל היום</option>
+            <option value="before13">לפני 13:00</option>
+            <option value="after12">אחרי 12:00</option>
+          </select>
+        </div>
+        <div>
+          <label for="urg-duration" class="block font-bold text-slate-600 mb-1">זמן עבודה משוער (דק')</label>
+          <input id="urg-duration" type="number" min="10" max="300" value="45" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-bold outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div class="sm:col-span-2">
+          <label for="urg-notes" class="block font-bold text-slate-600 mb-1">הערות / תיאור תקלה</label>
+          <textarea id="urg-notes" rows="2" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-semibold outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button id="btn-cancel-urgent" type="button" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">ביטול</button>
+        <button id="btn-save-urgent" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer">שמור ושבץ לקו</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-5 left-5 z-50 flex flex-col gap-2 no-print"></div>
+
+  <!-- Executive Report Preview Modal -->
+  <div id="exec-report-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 no-print">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg p-5 flex flex-col gap-3.5">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <h3 class="text-base font-extrabold text-slate-900 flex items-center gap-2">
+          <i data-lucide="clipboard-list" class="w-5 h-5 text-teal-600"></i>
+          <span>תצוגה מקדימה — דוח הנהלה</span>
+        </h3>
+        <button id="btn-close-exec-modal" type="button" class="text-slate-400 hover:text-slate-700 cursor-pointer">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <textarea id="exec-report-text" rows="8" class="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed outline-none focus:ring-2 focus:ring-teal-500" dir="rtl"></textarea>
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button id="btn-exec-copy-now" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer">
+          <i data-lucide="copy" class="w-4 h-4"></i>
+          <span>העתק טקסט</span>
+        </button>
+        <a id="btn-exec-wa-link" href="#" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+          <i data-lucide="message-circle" class="w-4 h-4"></i>
+          <span>פתח בווטסאפ</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'service_dispatch_platform_v2';
+    const SNAPSHOT_KEY = 'service_dispatch_morning_snapshot_v1';
+    const PREV_REPORT_KEY = 'service_dispatch_prev_report_v1';
+    const GEO_CACHE_KEY = 'service_dispatch_geo_cache_v1';
+    const ROUTE_CACHE_KEY = 'service_dispatch_road_cache_v1';
+
+    let geoCache = {};
+    let roadCache = {};
+    let routeSyncToken = 0;
+    let zoneRebuildTimer = null;
+    let onlyIssuesFilter = false;
+    let mapVisible = false;
+    let leafletMap = null;
+    let leafletLayerGroup = null;
+    let leafletBaseGroup = null;
+    let activeTileLayer = null;
+    let mapProviderMode = 'local';
+    let draggedCallId = null;
+
+    const TECH_MAP_COLORS = {
+      nissim: '#2563eb',
+      israel: '#7c3aed',
+      yosef: '#0d9488',
+      muhammad: '#ea580c',
+      backlog: '#64748b'
+    };
+
+    const CITY_COORDS = {
+      'ראש העין': [32.0956, 34.9566],
+      'חריש': [32.4596, 35.0442],
+      'נתניה': [32.3215, 34.8532],
+      'אבן יהודה': [32.2708, 34.8886],
+      'כפר סבא': [32.1750, 34.9069],
+      'כפר שמריהו': [32.1869, 34.8236],
+      'רעננה': [32.1848, 34.8713],
+      'הוד השרון': [32.1500, 34.8883],
+      'רמת השרון': [32.1461, 34.8394],
+      'בית יצחק -שער חפר': [32.3458, 34.8925],
+      'צור יצחק': [32.2900, 34.9500],
+      'תל אביב יפו': [32.0853, 34.7818],
+      'גבעתיים': [32.0717, 34.8124],
+      'רמת גן': [32.0684, 34.8248],
+      'חולון': [32.0114, 34.7748],
+      'בת ים': [32.0165, 34.7506],
+      'ראשון לציון': [31.9730, 34.7925],
+      'פתח תקווה': [32.0841, 34.8878],
+      'מודיעין מכבים רעות': [31.8969, 35.0104],
+      'מודיעין-מכבים-רעות': [31.8969, 35.0104],
+      'ירושלים': [31.7683, 35.2137],
+      'קרית ענבים': [31.8050, 35.1150],
+      'ביתר עלית': [31.6986, 35.1142],
+      'יקיר': [32.1640, 35.1250],
+      'אריאל': [32.1065, 35.1847],
+      'בקוע': [31.8420, 34.9850],
+      'ישרש': [31.8930, 34.8640],
+      'באר יעקב': [31.9430, 34.8340],
+      'רחובות': [31.8928, 34.8113],
+      'בני דרום': [31.8250, 34.6950],
+      'אשדוד': [31.8044, 34.6553],
+      'אשקלון': [31.6688, 34.5743],
+      'חיפה': [32.7940, 34.9896],
+      'עתלית': [32.6880, 34.9370],
+      'קרית ים': [32.8480, 35.0720],
+      'קרית מוצקין': [32.8380, 35.0790],
+      'קרית אתא': [32.8090, 35.1070],
+      'קרית טבעון': [32.7190, 35.1250],
+      'נופית': [32.7530, 35.1340],
+      'נצרת': [32.6996, 35.3035],
+      'כרמיאל': [32.9190, 35.2900],
+      'כפר ורדים': [32.9900, 35.2740],
+      'חדרה': [32.4340, 34.9197]
+    };
+
+    const ZONE_LABELS = {
+      north: 'צפון',
+      galil_elyon: 'גליל עליון',
+      galil_maaravi: 'גליל מערבי',
+      haifa: 'חיפה',
+      krayot: 'קריות',
+      emakim: 'עמקים',
+      tel_aviv: 'תל אביב (ת"א / יפו / ב"ב)',
+      gush_dan_east: 'גוש דן מזרח (פ"ת / ר"ה / בקעה)',
+      shomron: 'שומרון',
+      sharon: 'שרון (כולל חריש / חדרה)',
+      jerusalem: 'ירושלים, מודיעין ושוהם',
+      shfelah: 'שפלה',
+      south: 'דרום',
+      far_south: 'דרום רחוק'
+    };
+
+    const ZONE_ORDER = [
+      'north', 'galil_elyon', 'galil_maaravi', 'haifa', 'krayot', 'emakim',
+      'tel_aviv', 'gush_dan_east', 'shomron', 'sharon', 'jerusalem', 'shfelah',
+      'south', 'far_south'
+    ];
+
+    const TECHS = {
+      nissim: {
+        name: 'ניסים',
+        baseCity: 'חריש',
+        homeCity: 'חריש',
+        badge: 'bg-blue-100 text-blue-800 border-blue-200'
+      },
+      israel: {
+        name: 'ישראל',
+        baseCity: 'ראש העין',
+        homeCity: 'פתח תקווה',
+        badge: 'bg-indigo-100 text-indigo-800 border-indigo-200'
+      },
+      yosef: {
+        name: 'יוסף',
+        baseCity: 'ראש העין',
+        homeCity: 'ראש העין',
+        badge: 'bg-violet-100 text-violet-800 border-violet-200'
+      },
+      muhammad: {
+        name: 'מוחמד',
+        baseCity: 'ירושלים',
+        homeCity: 'ירושלים',
+        badge: 'bg-orange-100 text-orange-800 border-orange-200'
+      },
+      backlog: {
+        name: 'יתרה להמשך',
+        baseCity: 'ראש העין',
+        homeCity: '-',
+        badge: 'bg-slate-100 text-slate-700 border-slate-200'
+      }
+    };
+
+    function buildExecutiveWhatsAppReportText() {
+      const dateStr = new Date().toLocaleDateString('he-IL');
+      const limit = Number(state.config.slaDays || 10);
+      const assigned = ['nissim', 'israel', 'yosef', 'muhammad'].reduce((s, tid) => s + getTechCalls(tid).length, 0);
+      const coordinated = ['nissim', 'israel', 'yosef', 'muhammad'].reduce((s, tid) => s + getTechCalls(tid).filter(c => c.coordStatus === 'done').length, 0);
+      const breachesHandled = ['nissim', 'israel', 'yosef', 'muhammad'].reduce((s, tid) => s + getTechCalls(tid).filter(c => (c.daysFromLast || 0) >= limit).length, 0);
+      const backlog = getTechCalls('backlog').length;
+      return [
+        `📊 *דוח סיכום שיבוץ יומי (${dateStr})*`,
+        `• סה"כ שובצו לצוות: *${assigned}* (מתוכם תואמו: *${coordinated}*)`,
+        `• חריגות SLA שטופלו בקווים: *${breachesHandled}*`,
+        `• ניסים: ${getTechCalls('nissim').length} | ישראל: ${getTechCalls('israel').length} | יוסף: ${getTechCalls('yosef').length} | מוחמד: ${getTechCalls('muhammad').length}`,
+        `• יתרה להמשך (Backlog): *${backlog}*`
+      ].join('\n');
+    }
+
+    function copyExecutiveWhatsAppReport() {
+      const summary = buildExecutiveWhatsAppReportText();
+      const modal = document.getElementById('exec-report-modal');
+      const textarea = document.getElementById('exec-report-text');
+      const waLink = document.getElementById('btn-exec-wa-link');
+      if (modal && textarea) {
+        textarea.value = summary;
+        if (waLink) waLink.href = `https://wa.me/?text=${encodeURIComponent(summary)}`;
+        modal.classList.remove('hidden');
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+      }
+      const ta = document.createElement('textarea');
+      ta.value = summary;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('דוח הנהלה מוצג בחלון וגם הועתק ללוח.', 'success');
+    }
+
+    function saveGeoCaches() {
+      try {
+        localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(geoCache));
+        localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(roadCache));
+      } catch (e) {}
+    }
+
+    let state = {
+      activeTab: 'summary',
+      fileName: '',
+      calls: [],
+      diffSummary: null,
+      snapshot: null,
+      nissimBase: 'חריש',
+      muhammadBase: 'ירושלים',
+      config: {
+        startTime: '09:00',
+        shiftEndTime: '17:30',
+        trafficFactor: 1,
+        maxMassagePerTech: 3,
+        googleApiKey: '',
+        itemDurations: { massage: 60, armchair: 15, sofa: 20, chairs: 15, check: 10 },
+        slaDays: 10,
+        muhammadAuto: true,
+        maxCalls: 10,
+        techMaxCalls: { nissim: 10, israel: 10, yosef: 10 },
+        techZoneOverride: { nissim: [], israel: [], yosef: [] }
+      }
+    };
+
+    function normalizeZoneList(val) {
+      if (Array.isArray(val)) {
+        const expanded = val.flatMap(z => z === 'center' ? ['tel_aviv', 'gush_dan_east'] : [z]);
+        return [...new Set(expanded.filter(z => ZONE_ORDER.includes(z)))];
+      }
+      if (typeof val === 'string' && val && val !== 'auto') {
+        if (val === 'center') return ['tel_aviv', 'gush_dan_east'];
+        if (val === 'rishon_batyam') return ['tel_aviv', 'shfelah'];
+        return ZONE_ORDER.includes(val) ? [val] : [];
+      }
+      return [];
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          activeTab: state.activeTab,
+          fileName: state.fileName,
+          calls: state.calls,
+          diffSummary: state.diffSummary,
+          snapshot: state.snapshot,
+          nissimBase: state.nissimBase,
+          config: state.config
+        }));
+      } catch (e) {}
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.calls) || !parsed.calls.length) return false;
+        const rawZones = parsed.config?.techZoneOverride || {};
+        state = {
+          ...state,
+          ...parsed,
+          config: {
+            ...state.config,
+            ...(parsed.config || {}),
+            itemDurations: { ...state.config.itemDurations, ...(parsed.config?.itemDurations || {}) },
+            maxMassagePerTech: Math.max(1, Number(parsed.config?.maxMassagePerTech ?? state.config.maxMassagePerTech ?? 3)),
+            techMaxCalls: { ...state.config.techMaxCalls, ...(parsed.config?.techMaxCalls || {}) },
+            techZoneOverride: {
+              nissim: normalizeZoneList(rawZones.nissim),
+              israel: normalizeZoneList(rawZones.israel),
+              yosef: normalizeZoneList(rawZones.yosef)
+            }
+          }
+        };
+        if (!state.snapshot) {
+          const snapRaw = localStorage.getItem(SNAPSHOT_KEY);
+          if (snapRaw) state.snapshot = JSON.parse(snapRaw);
+        }
+        if (state.fileName) {
+          document.getElementById('file-status').textContent = `נטען: ${state.fileName} (${state.calls.length} קריאות)`;
+        }
+        return true;
+      } catch (e) {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        return false;
+      }
+    }
+
+    function showToast(msg, type = 'info') {
+      const colors = {
+        success: 'bg-emerald-700 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-700 text-white',
+        info: 'bg-slate-900 text-white'
+      };
+      const el = document.createElement('div');
+      el.className = `toast-enter px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-bold ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      document.getElementById('toast-container').appendChild(el);
+      setTimeout(() => el.remove(), 3400);
+    }
+
+    function haversineKm(c1, c2) {
+      if (!c1 || !c2) return 22;
+      const R = 6371;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(c2[0] - c1[0]);
+      const dLon = toRad(c2[1] - c1[1]);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(c1[0])) * Math.cos(toRad(c2[0])) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getCoords(city) {
+      const key = String(city || '').trim();
+      if (CITY_COORDS[key]) return CITY_COORDS[key];
+      const found = Object.keys(CITY_COORDS).find(k => key.includes(k) || k.includes(key));
+      return found ? CITY_COORDS[found] : [32.0956, 34.9566];
+    }
+
+    function normalizeAddressQuery(call) {
+      const street = String(call.street || '')
+        .replace(/דירה\s*\S+|קומה\s*\S+|כניסה\s*\S+|בניין\s*\S+|אגף\s*\S+|,/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const city = String(call.city || '').trim();
+      return [street, city, 'Israel'].filter(Boolean).join(', ');
+    }
+
+    function getCallCoords(call) {
+      const anchor = String(call.anchorCity || '').trim();
+      if (anchor) {
+        if (geoCache[anchor] && Array.isArray(geoCache[anchor])) return geoCache[anchor];
+        return getCoords(anchor);
+      }
+      const query = normalizeAddressQuery(call);
+      if (geoCache[query] && Array.isArray(geoCache[query])) return geoCache[query];
+      const city = String(call.city || '').trim();
+      if (geoCache[city] && Array.isArray(geoCache[city])) return geoCache[city];
+      return getCoords(city);
+    }
+
+    async function geocodeAddress(query) {
+      const key = String(query || '').trim();
+      if (!key) return null;
+      if (geoCache[key]) return geoCache[key];
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=il&q=${encodeURIComponent(key)}`;
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length) {
+          const coords = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+          if (Number.isFinite(coords[0]) && Number.isFinite(coords[1])) {
+            geoCache[key] = coords;
+            return coords;
+          }
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    async function fetchRoadLeg(fromCoords, toCoords) {
+      if (!fromCoords || !toCoords) return null;
+      const key = `${fromCoords[0].toFixed(4)},${fromCoords[1].toFixed(4)}->${toCoords[0].toFixed(4)},${toCoords[1].toFixed(4)}`;
+      if (roadCache[key]) return roadCache[key];
+
+      const apiKey = String(state.config.googleApiKey || '').trim();
+      if (apiKey) {
+        try {
+          const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': apiKey,
+              'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters'
+            },
+            body: JSON.stringify({
+              origin: { location: { latLng: { latitude: fromCoords[0], longitude: fromCoords[1] } } },
+              destination: { location: { latLng: { latitude: toCoords[0], longitude: toCoords[1] } } },
+              travelMode: 'DRIVE',
+              routingPreference: 'TRAFFIC_AWARE'
+            })
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const r = data?.routes?.[0];
+            const sec = parseInt(String(r?.duration || '').replace('s', ''), 10);
+            if (r && Number.isFinite(r.distanceMeters) && Number.isFinite(sec)) {
+              const leg = {
+                distKm: Number((r.distanceMeters / 1000).toFixed(1)),
+                minutes: Math.max(5, Math.round(sec / 60))
+              };
+              roadCache[key] = leg;
+              return leg;
+            }
+          }
+        } catch (e) {}
+      }
+
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${fromCoords[1]},${fromCoords[0]};${toCoords[1]},${toCoords[0]}?overview=false`;
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const data = await res.json();
+        const route = data?.routes?.[0];
+        if (route && Number.isFinite(route.distance) && Number.isFinite(route.duration)) {
+          const leg = {
+            distKm: Number((route.distance / 1000).toFixed(1)),
+            minutes: Math.max(5, Math.round(route.duration / 60))
+          };
+          roadCache[key] = leg;
+          return leg;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    async function syncTechRouteWithMaps(techId, expectedToken = null) {
+      if (expectedToken !== null && expectedToken !== routeSyncToken) return;
+      if (!['nissim', 'israel', 'yosef', 'muhammad'].includes(techId)) {
+        showToast('בחר לשונית טכנאי כדי לסנכרן מסלול מול מפות.', 'warning');
+        return;
+      }
+      const list = getTechCalls(techId);
+      if (!list.length) {
+        showToast('אין עצירות בקו הזה לסנכרון.', 'info');
+        return;
+      }
+
+      if (expectedToken === null) {
+        showToast(`מסנכרן ${list.length} כתובות וזמני נסיעה בכביש עבור ${TECHS[techId].name}...`, 'info');
+      }
+      const originCity = techId === 'nissim'
+        ? (state.nissimBase || 'חריש')
+        : techId === 'muhammad'
+          ? (state.muhammadBase || 'ירושלים')
+          : (TECHS[techId]?.baseCity || 'ראש העין');
+      const originCoords = (await geocodeAddress(`${originCity}, Israel`)) || getCoords(originCity);
+
+      for (const call of list) {
+        if (expectedToken !== null && expectedToken !== routeSyncToken) return;
+        const fullQuery = normalizeAddressQuery(call);
+        let coords = await geocodeAddress(fullQuery);
+        if (!coords && call.city) coords = await geocodeAddress(`${call.city}, Israel`);
+        if (coords) call.geoSource = 'maps';
+      }
+
+      const lockedMap = new Map();
+      const lockedIds = new Set();
+      const unlocked = [];
+      list.forEach((c, idx) => {
+        if (c.locked) {
+          lockedMap.set(idx, c);
+          lockedIds.add(c.id);
+        } else {
+          unlocked.push(c);
+        }
+      });
+
+      const ordered = optimizeRouteOrder(unlocked, originCity, TECHS[techId]?.homeCity || originCity);
+
+      let uIdx = 0;
+      const seenIds = new Set();
+      const finalList = [];
+      for (let i = 0; i < list.length; i++) {
+        let item = null;
+        if (lockedMap.has(i)) {
+          item = lockedMap.get(i);
+        } else {
+          while (uIdx < ordered.length && lockedIds.has(ordered[uIdx].id)) uIdx++;
+          item = ordered[uIdx++];
+        }
+        if (item && !seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          item.order = finalList.length;
+          finalList.push(item);
+        }
+      }
+      unlocked.forEach(c => {
+        if (!seenIds.has(c.id)) {
+          seenIds.add(c.id);
+          c.order = finalList.length;
+          finalList.push(c);
+        }
+      });
+
+      const factor = Number(state.config.trafficFactor || 1);
+      let prevCoords = originCoords;
+      let roadHits = 0;
+      for (const call of finalList) {
+        if (expectedToken !== null && expectedToken !== routeSyncToken) return;
+        const cCoords = getCallCoords(call);
+        const leg = await fetchRoadLeg(prevCoords, cCoords);
+        if (leg) {
+          call.distFromPrevKm = leg.distKm;
+          call.travelMinutes = Math.max(5, Math.round(leg.minutes * factor));
+          call.customTravel = false;
+          call.roadSynced = true;
+          roadHits++;
+        } else {
+          const distKm = haversineKm(prevCoords, cCoords);
+          call.distFromPrevKm = Number(distKm.toFixed(1));
+          call.travelMinutes = Math.max(10, Math.round((distKm * 1.45 + 8) * factor));
+          call.roadSynced = false;
+        }
+        prevCoords = cCoords;
+      }
+
+      if (expectedToken !== null && expectedToken !== routeSyncToken) return;
+      saveGeoCaches();
+      saveState();
+      renderAll();
+      if (expectedToken === null) {
+        showToast(`סונכרן מול מפות: ${roadHits}/${finalList.length} מקטעי כביש עודכנו לקו של ${TECHS[techId].name}.`, roadHits ? 'success' : 'warning');
+      }
+    }
+
+    function getRegionZone(call) {
+      const city = String(call.city || '').trim();
+      const area = String(call.area || '').trim();
+
+      const CITY_ZONE_MAP = {
+        'תל אביב יפו': 'tel_aviv', 'תל אביב': 'tel_aviv', 'יפו': 'tel_aviv', 'בני ברק': 'tel_aviv',
+        'גבעתיים': 'tel_aviv', 'רמת גן': 'tel_aviv', 'אזור': 'tel_aviv',
+        'פתח תקווה': 'gush_dan_east', 'ראש העין': 'gush_dan_east', 'קריית אונו': 'gush_dan_east', 'קרית אונו': 'gush_dan_east',
+        'אור יהודה': 'gush_dan_east', 'יהוד': 'gush_dan_east', 'גבעת שמואל': 'gush_dan_east', 'אלעד': 'gush_dan_east',
+        'גני תקווה': 'gush_dan_east', 'סביון': 'gush_dan_east',
+        'אריאל': 'shomron', 'יקיר': 'shomron', 'ברקן': 'shomron', 'קדומים': 'shomron', 'קרני שומרון': 'shomron',
+        'אלקנה': 'shomron', 'אורנית': 'shomron', 'שערי תקווה': 'shomron',
+        'נתניה': 'sharon', 'אבן יהודה': 'sharon', 'כפר סבא': 'sharon', 'כפר שמריהו': 'sharon',
+        'רעננה': 'sharon', 'הוד השרון': 'sharon', 'רמת השרון': 'sharon', 'בית יצחק -שער חפר': 'sharon',
+        'צור יצחק': 'sharon', 'חדרה': 'sharon', 'חריש': 'sharon',
+        'זכרון יעקב': 'sharon', 'זיכרון יעקב': 'sharon', 'בנימינה': 'sharon', 'פרדס חנה-כרכור': 'sharon',
+        'פרדס חנה': 'sharon', 'כרכור': 'sharon', 'אור עקיבא': 'sharon', 'קיסריה': 'sharon',
+        'ראשון לציון': 'shfelah', 'חולון': 'shfelah', 'בת ים': 'shfelah', 'רחובות': 'shfelah', 'נס ציונה': 'shfelah', 'רמלה': 'shfelah',
+        'לוד': 'shfelah', 'יבנה': 'shfelah', 'בקוע': 'shfelah', 'ישרש': 'shfelah', 'באר יעקב': 'shfelah',
+        'שוהם': 'jerusalem', 'שהם': 'jerusalem',
+        'מודיעין מכבים רעות': 'jerusalem', 'מודיעין-מכבים-רעות': 'jerusalem', 'ירושלים': 'jerusalem',
+        'קרית ענבים': 'jerusalem', 'ביתר עלית': 'jerusalem',
+        'חיפה': 'haifa', 'עתלית': 'haifa',
+        'קרית ים': 'krayot', 'קריית ים': 'krayot',
+        'קרית מוצקין': 'krayot', 'קריית מוצקין': 'krayot',
+        'קרית אתא': 'krayot', 'קריית אתא': 'krayot',
+        'קרית ביאליק': 'krayot', 'קריית ביאליק': 'krayot',
+        'קרית טבעון': 'emakim', 'נופית': 'emakim', 'עפולה': 'emakim', 'מגדל העמק': 'emakim', 'יקנעם': 'emakim',
+        'צפת': 'galil_elyon', 'ראש פינה': 'galil_elyon', 'חצור הגלילית': 'galil_elyon', 'קריית שמונה': 'galil_elyon',
+        'קרית שמונה': 'galil_elyon', 'מטולה': 'galil_elyon', 'קצרין': 'galil_elyon',
+        'נהריה': 'galil_maaravi', 'עכו': 'galil_maaravi', 'כרמיאל': 'galil_maaravi', 'כפר ורדים': 'galil_maaravi',
+        'מעלות-תרשיחא': 'galil_maaravi', 'מעלות': 'galil_maaravi', 'שלומי': 'galil_maaravi',
+        'נצרת': 'north', 'טבריה': 'north',
+        'בני דרום': 'south', 'אשדוד': 'south', 'אשקלון': 'south', 'קריית גת': 'south',
+        'באר שבע': 'far_south', 'דימונה': 'far_south', 'ערד': 'far_south', 'אילת': 'far_south',
+        'נתיבות': 'far_south', 'שדרות': 'far_south', 'אופקים': 'far_south'
+      };
+
+      if (CITY_ZONE_MAP[city]) return CITY_ZONE_MAP[city];
+      const matchedCityKey = Object.keys(CITY_ZONE_MAP).find(k => city.includes(k) || k.includes(city));
+      if (matchedCityKey) return CITY_ZONE_MAP[matchedCityKey];
+
+      const text = `${city} ${area}`;
+      if (/באר שבע|דימונה|ערד|אילת|מצפה רמון|נתיבות|שדרות|אופקים|דרום רחוק|נגב/.test(text)) return 'far_south';
+      if (/אשדוד|אשקלון|בני דרום|קריית גת|קרית גת|דרום/.test(text)) return 'south';
+      if (/ירושלים|מודיעין|שוהם|שהם|קרית ענבים|ביתר|מעלה אדומים/.test(text)) return 'jerusalem';
+      if (/רחובות|נס ציונה|רמלה|לוד|יבנה|בקוע|ישרש|באר יעקב|שפלה/.test(text)) return 'shfelah';
+      if (/חיפה|עתלית/.test(text)) return 'haifa';
+      if (/קריות|קרית ים|קרית מוצקין|קרית אתא/.test(text)) return 'krayot';
+      if (/עמקים|טבעון|נופית|יקנעם|עפולה|מגדל העמק|יזרעאל/.test(text)) return 'emakim';
+      if (/גליל עליון|צפת|קריית שמונה|קרית שמונה|קצרין/.test(text)) return 'galil_elyon';
+      if (/גליל מערבי|נהריה|עכו|כרמיאל|כפר ורדים/.test(text)) return 'galil_maaravi';
+      if (/נצרת|טבריה|גליל|צפון/.test(text)) return 'north';
+      if (/נתניה|אבן יהודה|כפר סבא|כפר שמריהו|רעננה|הוד השרון|רמת השרון|בית יצחק|צור יצחק|חדרה|חריש|שרון/.test(text)) return 'sharon';
+      if (/שומרון/.test(text)) return 'shomron';
+      if (/גוש דן|בקעת אונו/.test(text)) return 'gush_dan_east';
+      if (/ראשון לציון|מרכז/.test(text)) return 'tel_aviv';
+      return 'tel_aviv';
+    }
+
+    function isNorthFamilyZone(zone) { return ['north', 'galil_elyon', 'galil_maaravi', 'haifa', 'krayot', 'emakim'].includes(zone); }
+    function isSouthFamilyZone(zone) { return ['south', 'far_south'].includes(zone); }
+
+    function areZonesIncompatible(z1, z2) {
+      if (z1 === z2) return false;
+      if (isNorthFamilyZone(z1) && isNorthFamilyZone(z2)) return false;
+      if (isSouthFamilyZone(z1) && isSouthFamilyZone(z2)) return false;
+      const hardGroups = [
+        new Set(['jerusalem', 'haifa']), new Set(['jerusalem', 'krayot']), new Set(['jerusalem', 'north']),
+        new Set(['jerusalem', 'galil_elyon']), new Set(['jerusalem', 'galil_maaravi']),
+        new Set(['jerusalem', 'emakim']), new Set(['jerusalem', 'far_south']), new Set(['haifa', 'far_south']),
+        new Set(['krayot', 'far_south']), new Set(['north', 'far_south']),
+        new Set(['galil_elyon', 'far_south']), new Set(['galil_maaravi', 'far_south']),
+        new Set(['emakim', 'far_south']), new Set(['sharon', 'far_south'])
+      ];
+      return hardGroups.some(g => g.has(z1) && g.has(z2));
+    }
+
+    function getMicroRegion(call) {
+      const t = `${call.city || ''} ${call.area || ''}`;
+      if (/חיפה|עתלית|טבעון|נופית/.test(t)) return 'haifa_coastal';
+      if (/קריות|קרית ים|קרית מוצקין|קרית אתא|עכו|כרמיאל|כפר ורדים|נצרת|גליל|עמקים/.test(t)) return 'galil_krayot';
+      if (/נתניה|אבן יהודה|בית יצחק|צור יצחק|חדרה|חריש/.test(t)) return 'netanya_sharon_north';
+      if (/כפר סבא|כפר שמריהו|רעננה|הוד השרון|רמת השרון|ראש העין|פתח תקווה/.test(t)) return 'sharon_petah_tikva';
+      if (/תל אביב|גבעתיים|רמת גן/.test(t)) return 'tel_aviv_dan';
+      if (/ראשון|בת ים|חולון/.test(t)) return 'rishon_batyam_holon';
+      if (/מודיעין|בקוע|ישרש|באר יעקב|רחובות/.test(t)) return 'shfelah_modiin';
+      if (/ירושלים|קרית ענבים|ביתר|מעלה אדומים/.test(t)) return 'jerusalem';
+      if (/יקיר|אריאל|שומרון/.test(t)) return 'shomron';
+      if (/אשדוד|אשקלון|בני דרום|דרום/.test(t)) return 'south';
+      return 'other';
+    }
+
+    function isCallCompatibleWithRoute(call, routeList, techId) {
+      const selectedZones = normalizeZoneList(state.config.techZoneOverride?.[techId]);
+      const callZone = getRegionZone(call);
+
+      if (!routeList.length) {
+        if (selectedZones.length && !selectedZones.includes(callZone)) return false;
+        const originCity = techId === 'nissim' ? (state.nissimBase || 'חריש') : (TECHS[techId]?.baseCity || 'ראש העין');
+        const distFromOrigin = haversineKm(getCoords(originCity), getCoords(call.city));
+        if (techId === 'nissim' && isSouthFamilyZone(callZone) && !selectedZones.length) return false;
+        return distFromOrigin <= 130;
+      }
+
+      const callMicro = getMicroRegion(call);
+      const callCoords = getCoords(call.city);
+      if (selectedZones.length && !selectedZones.includes(callZone)) return false;
+
+      // קביעת האזור המרכזי של הקו (הרוב בקו הנוכחי) כדי למנוע ערבוב שרון / גוש דן / שפלה
+      const zoneCounts = new Map();
+      routeList.forEach(item => {
+        const z = getRegionZone(item);
+        zoneCounts.set(z, (zoneCounts.get(z) || 0) + 1);
+      });
+      const dominantZone = [...zoneCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || callZone;
+      const isStrongDominant = (zoneCounts.get(dominantZone) || 0) >= 2;
+      const isStrictTech = ['israel', 'yosef', 'nissim'].includes(techId);
+
+      // אם הקו כבר התבסס באזור מסוים (למשל גוש דן / שרון / שפלה), לא מערבבים לתוכו אזור אחר
+      if (isStrictTech && !selectedZones.length && callZone !== dominantZone) {
+        const allowNorthGroup = isNorthFamilyZone(dominantZone) && isNorthFamilyZone(callZone);
+        if (!allowNorthGroup) return false;
+      }
+
+      for (const existing of routeList) {
+        if (areZonesIncompatible(callZone, getRegionZone(existing))) return false;
+      }
+
+      const anchorCoords = getCoords(routeList[routeList.length - 1].city);
+      const distFromAnchor = haversineKm(anchorCoords, callCoords);
+      const sameMicro = routeList.some(existing => getMicroRegion(existing) === callMicro);
+      const maxRadius = isStrongDominant ? 26 : 34;
+      return sameMicro ? distFromAnchor <= maxRadius : distFromAnchor <= 18;
+    }
+
+    function optimizeRouteOrder(list, originCity, homeCity) {
+      if (list.length <= 1) return list.slice();
+      const remaining = list.slice();
+      const ordered = [];
+      let currentCoords = getCoords(originCity);
+      const homeCoords = homeCity ? getCoords(homeCity) : null;
+
+      while (remaining.length) {
+        remaining.sort((a, b) => {
+          const da = haversineKm(currentCoords, getCoords(a.city));
+          const db = haversineKm(currentCoords, getCoords(b.city));
+          if (Math.abs(da - db) > 6) return da - db;
+          return (b.daysFromLast || 0) - (a.daysFromLast || 0);
+        });
+        const next = remaining.shift();
+        ordered.push(next);
+        currentCoords = getCoords(next.city);
+      }
+
+      let improved = true;
+      let guard = 0;
+      const calcTotal = (arr) => {
+        let prev = getCoords(originCity);
+        let sum = 0;
+        for (const c of arr) {
+          const cur = getCoords(c.city);
+          sum += haversineKm(prev, cur);
+          prev = cur;
+        }
+        if (homeCoords && arr.length) sum += haversineKm(prev, homeCoords) * 0.65;
+        return sum;
+      };
+      while (improved && guard < 25) {
+        improved = false;
+        guard++;
+        const bestDist = calcTotal(ordered);
+        for (let i = 0; i < ordered.length - 1; i++) {
+          for (let j = i + 1; j < ordered.length; j++) {
+            const candidate = ordered.slice();
+            const seg = candidate.slice(i, j + 1).reverse();
+            candidate.splice(i, j - i + 1, ...seg);
+            if (calcTotal(candidate) + 1.5 < bestDist) {
+              ordered.splice(0, ordered.length, ...candidate);
+              improved = true;
+              break;
+            }
+          }
+          if (improved) break;
+        }
+      }
+
+      // התחשבות בחלונות זמן (לפני 13:00 / אחרי 12:00)
+      const earlyIdx = ordered.findIndex(c => c.timeWindow === 'before13');
+      if (earlyIdx > 2) {
+        const [early] = ordered.splice(earlyIdx, 1);
+        ordered.unshift(early);
+      }
+      const lateIdx = ordered.findIndex(c => c.timeWindow === 'after12');
+      if (lateIdx !== -1 && lateIdx < Math.floor(ordered.length / 2)) {
+        const [late] = ordered.splice(lateIdx, 1);
+        ordered.push(late);
+      }
+
+      return ordered;
+    }
+
+    function estimateDurationMinutes(row) {
+      const group = String(row.itemGroup || '');
+      const notes = `${row.techNotes || ''} ${row.faultDesc || ''}`;
+      const d = state.config.itemDurations || { massage: 60, armchair: 15, sofa: 20, chairs: 15, check: 10 };
+      if (/עיסוי/.test(group)) return /בדיקה בלבד/.test(notes) ? Math.max(10, d.check) : d.massage;
+      if (/מערכות ישיבה|ספות|ספה|אדישנס|נטוצי/.test(group)) return d.sofa;
+      if (/כסאות|כיסאות|כסא|כיסא/.test(group) && !/מנגנון|בוכנה|תפירה/.test(notes)) return d.chairs;
+      if (/כורסאות|כורסא/.test(group)) return /בדיקה/.test(notes) && !/מנגנון|בוכנה|תפירה/.test(notes) ? d.check : d.armchair;
+      if (/בדיקה/.test(notes) && !/מנגנון|בוכנה|תפירה/.test(notes)) return d.check;
+      return d.armchair || 15;
+    }
+
+    function isMassageCall(call) {
+      return /עיסוי/.test(`${call.itemGroup || ''} ${call.faultDesc || ''}`);
+    }
+
+    function isStoreCall(call) {
+      const text = `${call.customerName || ''} ${call.techNotes || ''} ${call.faultDesc || ''} ${call.itemGroup || ''}`;
+      return /חנות|סניף|אולם תצוגה|תצוגה|גלריה|מרכז לוגיסטי|branch|store|showroom/i.test(text);
+    }
+
+    function getDataQualityFlags(call) {
+      const flags = [];
+      const cityKey = String(call.city || '').trim();
+      const streetKey = String(call.street || '').trim();
+      if (!cityKey && !streetKey) flags.push({ label: 'חסרה כתובת', cls: 'bg-rose-100 text-rose-800 border-rose-300' });
+      else if (!cityKey || !streetKey) flags.push({ label: !cityKey ? 'חסרה עיר' : 'חסר רחוב', cls: 'bg-amber-100 text-amber-800 border-amber-300' });
+      if (!String(call.sapId || '').trim() || String(call.sapId).trim() === 'אילוץ') flags.push({ label: 'חסר SAP', cls: 'bg-amber-100 text-amber-800 border-amber-200' });
+      const knownCity = Boolean(CITY_COORDS[cityKey]) || Object.keys(CITY_COORDS).some(k => cityKey.includes(k) || k.includes(cityKey));
+      if (!cityKey || !knownCity) flags.push({ label: 'עיר לא מזוהה', cls: 'bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200' });
+      if (String(call.greenLine || '').trim() === 'כן') flags.push({ label: 'קו ירוק', cls: 'bg-rose-100 text-rose-800 border-rose-200' });
+      return flags;
+    }
+
+    function getSlaStatus(days) {
+      const limit = Number(state.config.slaDays || 10);
+      const d = Number(days || 0);
+      if (d >= limit) return { key: 'breach', label: `חריגה (${d} ימים)`, cls: 'bg-rose-100 text-rose-800 border-rose-200' };
+      if (d >= Math.max(1, limit - 3)) return { key: 'warning', label: `קרוב (${d} ימים)`, cls: 'bg-amber-100 text-amber-800 border-amber-200' };
+      return { key: 'ok', label: `תקין (${d} ימים)`, cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' };
+    }
+
+    function getTechCalls(techId) {
+      return state.calls.filter(c => c.assignedTo === techId).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    }
+
+    function recalculateTravelTimesForTech(techId, force = false) {
+      if (!['nissim', 'israel', 'yosef', 'muhammad'].includes(techId)) return;
+      const list = getTechCalls(techId);
+      const originCity = techId === 'nissim'
+        ? (state.nissimBase || 'חריש')
+        : techId === 'muhammad'
+          ? (state.muhammadBase || 'ירושלים')
+          : (TECHS[techId]?.baseCity || 'ראש העין');
+      let prevCoords = getCoords(originCity);
+      let prevCity = originCity;
+
+      list.forEach((call, idx) => {
+        call.order = idx;
+        const currCoords = getCoords(call.city);
+        const distKm = haversineKm(prevCoords, currCoords);
+        call.distFromPrevKm = Number(distKm.toFixed(1));
+        if (force || !call.customTravel) {
+          const sameCity = String(call.city || '').trim() === String(prevCity || '').trim();
+          const baseMin = sameCity ? 12 : Math.max(12, Math.round(distKm * 1.45 + 8));
+          const factor = Number(state.config.trafficFactor || 1);
+          call.travelMinutes = Math.round(baseMin * factor);
+        }
+        prevCoords = currCoords;
+        prevCity = call.city;
+      });
+    }
+
+    function reverseRouteForTech(techId) {
+      if (!['nissim', 'israel', 'yosef', 'muhammad'].includes(techId)) return;
+      routeSyncToken++;
+      const list = getTechCalls(techId);
+      if (list.length < 2) return;
+      const lockedMap = new Map();
+      const unlocked = [];
+      list.forEach((c, i) => {
+        if (c.locked) lockedMap.set(i, c);
+        else unlocked.push(c);
+      });
+      unlocked.reverse();
+      let uIdx = 0;
+      for (let i = 0; i < list.length; i++) {
+        const item = lockedMap.has(i) ? lockedMap.get(i) : unlocked[uIdx++];
+        if (item) item.order = i;
+      }
+      recalculateTravelTimesForTech(techId, true);
+      saveState();
+      renderAll();
+      showToast(`הקו של ${TECHS[techId].name} נהפך (עצירות נעולות נשמרו במקומן).`, 'info');
+    }
+
+    function formatMinutesToClock(startHHMM, addMinutes) {
+      const [h, m] = String(startHHMM || '09:00').split(':').map(n => parseInt(n, 10) || 0);
+      const total = h * 60 + m + Math.max(0, Math.round(addMinutes || 0));
+      const hh = String(Math.floor(total / 60) % 24).padStart(2, '0');
+      const mm = String(total % 60).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+
+    function buildSmartRoutes() {
+      if (!state.calls.length) {
+        showToast('אין קריאות לשיבוץ.', 'warning');
+        return;
+      }
+      routeSyncToken++;
+      const myToken = routeSyncToken;
+      readConfigFromInputs();
+
+      const muhammadCalls = [];
+      const nissimForcedCalls = [];
+      const lockedAssigned = [];
+      const pool = [];
+
+      state.calls.forEach(c => {
+        c.customTravel = false;
+        const noteText = `${c.techNotes || ''} ${c.faultDesc || ''}`;
+        const mentionsMuhammad = /מוחמד|מחמד/.test(noteText);
+        const mentionsNissim = /ניסים/.test(noteText);
+
+        if (c.locked && c.assignedTo && TECHS[c.assignedTo]) {
+          if (c.assignedTo === 'muhammad') muhammadCalls.push(c);
+          else if (c.assignedTo !== 'backlog') lockedAssigned.push(c);
+          else pool.push(c);
+          return;
+        }
+        if (mentionsMuhammad) { c.assignedTo = 'muhammad'; muhammadCalls.push(c); }
+        else if (mentionsNissim) { c.assignedTo = 'nissim'; nissimForcedCalls.push(c); }
+        else { c.assignedTo = 'backlog'; pool.push(c); }
+      });
+
+      const buckets = { nissim: [...nissimForcedCalls], israel: [], yosef: [] };
+      lockedAssigned.forEach(c => { if (buckets[c.assignedTo]) buckets[c.assignedTo].push(c); });
+      pool.sort((a, b) => (b.daysFromLast - a.daysFromLast) || (b.ticketAge - a.ticketAge));
+
+      const caps = state.config.techMaxCalls || { nissim: 10, israel: 10, yosef: 10 };
+      const zoneOverride = state.config.techZoneOverride || { nissim: [], israel: [], yosef: [] };
+      const maxMassage = Math.max(1, Number(state.config.maxMassagePerTech || 3));
+      const slaLimit = Number(state.config.slaDays || 10);
+      const forcedTechs = new Set();
+
+      const normalizeCityKey = (c) => String(c?.city || '').trim();
+      const isUnderPressure = (call) => {
+        const noteText = `${call.techNotes || ''} ${call.faultDesc || ''}`;
+        return Boolean(call.locked || isStoreCall(call) || (call.daysFromLast || 0) >= slaLimit || /דחוף|אילוץ|vip|מוחמד|מחמד|ניסים/i.test(noteText));
+      };
+      const getCityOwnerTech = (cityKey, excludeTechId) => {
+        if (!cityKey) return null;
+        for (const tid of ['nissim', 'israel', 'yosef']) {
+          if (tid !== excludeTechId && buckets[tid].some(c => normalizeCityKey(c) === cityKey)) return tid;
+        }
+        return null;
+      };
+
+      // אזורים אופציונליים משמשים כהעדפה (ולא שואבים את כל הקריאות שבמאגר באותו אזור)
+      const zonePrefScore = (call, tid) => {
+        const chosenZones = normalizeZoneList(zoneOverride[tid]);
+        if (!chosenZones.length) return 0;
+        const z = getRegionZone(call);
+        return chosenZones.includes(z) ? 1 : 0;
+      };
+
+      const clusters = [];
+      for (const call of pool) {
+        const coords = getCoords(call.city);
+        const zone = getRegionZone(call);
+        const micro = getMicroRegion(call);
+        let placed = null;
+        for (const cl of clusters) {
+          const dist = haversineKm(cl.center, coords);
+          if (!areZonesIncompatible(cl.zone, zone) && (dist <= 20 || (cl.micros.has(micro) && dist <= 34))) {
+            placed = cl;
+            break;
+          }
+        }
+        if (placed) {
+          placed.items.push(call);
+          placed.micros.add(micro);
+          placed.hasNetanya = placed.hasNetanya || /נתניה/.test(call.city || '');
+          const n = placed.items.length;
+          placed.center = [(placed.center[0] * (n - 1) + coords[0]) / n, (placed.center[1] * (n - 1) + coords[1]) / n];
+        } else {
+          clusters.push({ center: coords, zone, micros: new Set([micro]), items: [call], hasNetanya: /נתניה/.test(call.city || '') });
+        }
+      }
+
+      clusters.sort((a, b) => (Math.max(...b.items.map(i => i.daysFromLast)) - Math.max(...a.items.map(i => i.daysFromLast))) || (b.items.length - a.items.length));
+
+      const assignCluster = (tid, cl) => {
+        if (!cl) return;
+        const chosenZones = normalizeZoneList(zoneOverride[tid]);
+        const sortedItems = cl.items.slice().sort((a, b) => {
+          const storeDiff = (isStoreCall(b) ? 1 : 0) - (isStoreCall(a) ? 1 : 0);
+          if (storeDiff !== 0) return storeDiff;
+          const prefDiff = zonePrefScore(b, tid) - zonePrefScore(a, tid);
+          if (prefDiff !== 0) return prefDiff;
+          return (b.daysFromLast || 0) - (a.daysFromLast || 0);
+        });
+        for (const item of sortedItems) {
+          const itemZone = getRegionZone(item);
+          const massageCnt = buckets[tid].filter(isMassageCall).length;
+          if (isMassageCall(item) && massageCnt >= maxMassage) continue;
+          const ownerTech = getCityOwnerTech(normalizeCityKey(item), tid);
+          const zoneExplicit = chosenZones.includes(itemZone);
+          if (ownerTech && !isUnderPressure(item) && !zoneExplicit) continue;
+          if (buckets[tid].length < caps[tid] && item.assignedTo === 'backlog' && isCallCompatibleWithRoute(item, buckets[tid], tid)) {
+            item.assignedTo = tid;
+            buckets[tid].push(item);
+          }
+        }
+      };
+
+      if (!forcedTechs.has('nissim') && clusters.length > 0 && caps.nissim > 0) {
+        let nIdx = clusters.findIndex(cl => isNorthFamilyZone(cl.zone));
+        if (nIdx === -1) nIdx = clusters.findIndex(cl => cl.zone === 'sharon');
+        if (nIdx === -1) { nIdx = 0; clusters.forEach((cl, i) => { if (cl.center[0] > clusters[nIdx].center[0]) nIdx = i; }); }
+        assignCluster('nissim', clusters.splice(nIdx, 1)[0]);
+      }
+
+      if (!forcedTechs.has('israel') && clusters.length > 0 && caps.israel > 0) {
+        const chosenIsrael = normalizeZoneList(zoneOverride.israel);
+        let iIdx = chosenIsrael.length ? clusters.findIndex(cl => chosenIsrael.includes(cl.zone)) : -1;
+        if (iIdx === -1) iIdx = clusters.findIndex(cl => cl.hasNetanya || cl.zone === 'sharon');
+        if (iIdx === -1) iIdx = clusters.findIndex(cl => ['gush_dan_east', 'tel_aviv', 'shfelah'].includes(cl.zone));
+        assignCluster('israel', clusters.splice(iIdx !== -1 ? iIdx : 0, 1)[0]);
+      }
+
+      if (!forcedTechs.has('yosef') && clusters.length > 0 && caps.yosef > 0) {
+        const chosenYosef = normalizeZoneList(zoneOverride.yosef);
+        let yIdx = chosenYosef.length ? clusters.findIndex(cl => chosenYosef.includes(cl.zone)) : -1;
+        if (yIdx !== -1) assignCluster('yosef', clusters.splice(yIdx, 1)[0]);
+      }
+
+      if (!forcedTechs.has('nissim') && clusters.length > 0 && caps.nissim > 0) {
+        let nIdx = clusters.findIndex(cl => isNorthFamilyZone(cl.zone));
+        if (nIdx === -1) nIdx = 0; clusters.forEach((cl, i) => { if (cl.center[0] > clusters[nIdx].center[0]) nIdx = i; });
+        assignCluster('nissim', clusters.splice(nIdx, 1)[0]);
+      }
+
+      if (!forcedTechs.has('israel') && clusters.length > 0 && caps.israel > 0) {
+        const chosenIsrael = normalizeZoneList(zoneOverride.israel);
+        let iIdx = chosenIsrael.length ? clusters.findIndex(cl => chosenIsrael.includes(cl.zone)) : -1;
+        if (iIdx === -1) iIdx = clusters.findIndex(cl => cl.hasNetanya);
+        if (iIdx === -1) iIdx = clusters.findIndex(cl => ['tel_aviv', 'gush_dan_east', 'sharon', 'shfelah'].includes(cl.zone));
+        assignCluster('israel', clusters.splice(iIdx !== -1 ? iIdx : 0, 1)[0]);
+      }
+
+      const [endH, endM] = String(state.config.shiftEndTime || '17:30').split(':').map(n => parseInt(n, 10) || 0);
+      const [startH, startM] = String(state.config.startTime || '09:00').split(':').map(n => parseInt(n, 10) || 0);
+      const maxShiftMinutes = Math.max(240, (endH * 60 + endM) - (startH * 60 + startM));
+      const factor = Number(state.config.trafficFactor || 1);
+
+      for (const tid of ['nissim', 'israel', 'yosef']) {
+        const chosenZones = normalizeZoneList(zoneOverride[tid]);
+        while (buckets[tid].length < caps[tid]) {
+          const remaining = state.calls.filter(c => c.assignedTo === 'backlog');
+          if (!remaining.length) break;
+          const originCity = tid === 'nissim' ? (state.nissimBase || 'חריש') : (TECHS[tid]?.baseCity || 'ראש העין');
+          const anchor = buckets[tid].length ? getCoords(buckets[tid][buckets[tid].length - 1].city) : getCoords(originCity);
+          const massageCnt = buckets[tid].filter(isMassageCall).length;
+          const currentLoad = buckets[tid].reduce((s, c) => s + (c.estMinutes || 40) + (c.travelMinutes || 20), 0);
+
+          const compatible = remaining.filter(c => {
+            if (isMassageCall(c) && massageCnt >= maxMassage) return false;
+            if (!isCallCompatibleWithRoute(c, buckets[tid], tid)) return false;
+            const distKm = haversineKm(anchor, getCoords(c.city));
+            if (buckets[tid].length > 0 && distKm > 30) return false;
+            const estTravel = Math.max(12, Math.round((distKm * 1.45 + 8) * factor));
+            const severeBreach = (c.daysFromLast || 0) >= Number(state.config.slaDays || 10) + 3;
+            return currentLoad + estTravel + (c.estMinutes || 40) <= maxShiftMinutes + (severeBreach ? 30 : 0);
+          });
+          if (!compatible.length) break;
+
+          const nonOverlapping = compatible.filter(c => !getCityOwnerTech(normalizeCityKey(c), tid) || isUnderPressure(c) || chosenZones.includes(getRegionZone(c)));
+          const candidates = nonOverlapping.length ? nonOverlapping : compatible;
+          candidates.sort((a, b) => {
+            const prefA = zonePrefScore(a, tid) * 28;
+            const prefB = zonePrefScore(b, tid) * 28;
+            const storeBonusA = isStoreCall(a) ? 24 : 0;
+            const storeBonusB = isStoreCall(b) ? 24 : 0;
+            const da = haversineKm(anchor, getCoords(a.city)) + (getCityOwnerTech(normalizeCityKey(a), tid) ? 35 : 0) - prefA - storeBonusA;
+            const db = haversineKm(anchor, getCoords(b.city)) + (getCityOwnerTech(normalizeCityKey(b), tid) ? 35 : 0) - prefB - storeBonusB;
+            return (da * 2.2 - (a.daysFromLast || 0) * 3) - (db * 2.2 - (b.daysFromLast || 0) * 3);
+          });
+          const picked = candidates[0];
+          picked.assignedTo = tid;
+          buckets[tid].push(picked);
+        }
+      }
+
+      const nissimList = getTechCalls('nissim');
+      const northCount = nissimList.filter(c => isNorthFamilyZone(getRegionZone(c))).length;
+      state.nissimBase = northCount >= Math.ceil(nissimList.length / 2) ? 'חריש' : 'ראש העין';
+
+      const muhammadList = getTechCalls('muhammad');
+      if (muhammadList.length) {
+        const jlmOrSouthCount = muhammadList.filter(c => ['jerusalem', 'shfelah', 'south', 'far_south'].includes(getRegionZone(c))).length;
+        state.muhammadBase = jlmOrSouthCount >= Math.ceil(muhammadList.length / 2) ? 'ירושלים' : 'ראש העין';
+      } else {
+        state.muhammadBase = 'ירושלים';
+      }
+
+      ['nissim', 'israel', 'yosef', 'muhammad'].forEach(tid => {
+        const list = getTechCalls(tid);
+        if (list.length > 1) {
+          const originCity = tid === 'nissim'
+            ? state.nissimBase
+            : tid === 'muhammad'
+              ? state.muhammadBase
+              : TECHS[tid].baseCity;
+          const homeCity = TECHS[tid].homeCity && TECHS[tid].homeCity !== '-' ? TECHS[tid].homeCity : originCity;
+          const lockedMap = new Map();
+          const lockedIds = new Set();
+          const unlocked = [];
+          list.forEach((c, idx) => {
+            if (c.locked) { lockedMap.set(idx, c); lockedIds.add(c.id); }
+            else unlocked.push(c);
+          });
+          const optUnlocked = optimizeRouteOrder(unlocked, originCity, homeCity);
+          let uIdx = 0;
+          const seenIds = new Set();
+          const merged = [];
+          for (let i = 0; i < list.length; i++) {
+            let item = lockedMap.has(i) ? lockedMap.get(i) : (() => { while (uIdx < optUnlocked.length && lockedIds.has(optUnlocked[uIdx].id)) uIdx++; return optUnlocked[uIdx++]; })();
+            if (item && !seenIds.has(item.id)) { seenIds.add(item.id); item.order = merged.length; merged.push(item); }
+          }
+          unlocked.forEach(c => { if (!seenIds.has(c.id)) { seenIds.add(c.id); c.order = merged.length; merged.push(c); } });
+          merged.forEach((c, idx) => { c.order = idx; });
+        }
+        recalculateTravelTimesForTech(tid, true);
+      });
+
+      saveState();
+      renderAll();
+      showToast('הקווים נבנו מחדש עם סינון קשיח, איזון עיסוי ואופטימיזציית מסלול!', 'success');
+
+      (async () => {
+        for (const tid of ['nissim', 'israel', 'yosef', 'muhammad']) {
+          if (myToken !== routeSyncToken) return;
+          if (getTechCalls(tid).length) await syncTechRouteWithMaps(tid, myToken).catch(() => {});
+        }
+      })();
+    }
+
+    function applyConfigToInputs() {
+      document.getElementById('cfg-start-time').value = state.config.startTime || '09:00';
+      document.getElementById('cfg-shift-end').value = state.config.shiftEndTime || '17:30';
+      document.getElementById('cfg-traffic-factor').value = String(state.config.trafficFactor || 1);
+      document.getElementById('cfg-max-massage').value = state.config.maxMassagePerTech ?? 3;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('cfg-dur-massage', state.config.itemDurations?.massage ?? 60);
+      setVal('cfg-dur-armchair', state.config.itemDurations?.armchair ?? 15);
+      setVal('cfg-dur-sofa', state.config.itemDurations?.sofa ?? 20);
+      setVal('cfg-dur-chairs', state.config.itemDurations?.chairs ?? 15);
+      setVal('cfg-dur-check', state.config.itemDurations?.check ?? 10);
+      document.getElementById('cfg-sla-days').value = state.config.slaDays ?? 10;
+      document.getElementById('cfg-muhammad-auto').checked = state.config.muhammadAuto !== false;
+      document.getElementById('cfg-max-nissim').value = state.config.techMaxCalls?.nissim ?? 10;
+      document.getElementById('cfg-max-israel').value = state.config.techMaxCalls?.israel ?? 10;
+      document.getElementById('cfg-max-yosef').value = state.config.techMaxCalls?.yosef ?? 10;
+      renderZoneCheckboxesForTech('nissim', state.config.techZoneOverride?.nissim);
+      renderZoneCheckboxesForTech('israel', state.config.techZoneOverride?.israel);
+      renderZoneCheckboxesForTech('yosef', state.config.techZoneOverride?.yosef);
+    }
+
+    function readConfigFromInputs() {
+      const startTime = document.getElementById('cfg-start-time')?.value || state.config.startTime || '09:00';
+      const shiftEndTime = document.getElementById('cfg-shift-end')?.value || state.config.shiftEndTime || '17:30';
+      const trafficFactor = parseFloat(document.getElementById('cfg-traffic-factor')?.value || state.config.trafficFactor || 1) || 1;
+      const maxMassagePerTech = Math.max(1, parseInt(document.getElementById('cfg-max-massage')?.value, 10) || state.config.maxMassagePerTech || 3);
+      const slaDays = Math.max(1, parseInt(document.getElementById('cfg-sla-days')?.value, 10) || state.config.slaDays || 10);
+      const muhammadAuto = document.getElementById('cfg-muhammad-auto')?.checked ?? true;
+
+      const getNum = (id, fallback) => {
+        const val = parseInt(document.getElementById(id)?.value, 10);
+        return Number.isFinite(val) && val > 0 ? val : fallback;
+      };
+
+      const prevDurations = state.config.itemDurations || { massage: 60, armchair: 15, sofa: 20, chairs: 15, check: 10 };
+      const itemDurations = {
+        massage: getNum('cfg-dur-massage', prevDurations.massage),
+        armchair: getNum('cfg-dur-armchair', prevDurations.armchair),
+        sofa: getNum('cfg-dur-sofa', prevDurations.sofa),
+        chairs: getNum('cfg-dur-chairs', prevDurations.chairs),
+        check: getNum('cfg-dur-check', prevDurations.check)
+      };
+
+      const techMaxCalls = {
+        nissim: Math.max(0, parseInt(document.getElementById('cfg-max-nissim')?.value, 10) || 0),
+        israel: Math.max(0, parseInt(document.getElementById('cfg-max-israel')?.value, 10) || 0),
+        yosef: Math.max(0, parseInt(document.getElementById('cfg-max-yosef')?.value, 10) || 0)
+      };
+
+      const readZones = (techId) =>
+        Array.from(document.querySelectorAll(`input[data-zone-tech="${techId}"]:checked`)).map(el => el.value);
+
+      const techZoneOverride = {
+        nissim: normalizeZoneList(readZones('nissim')),
+        israel: normalizeZoneList(readZones('israel')),
+        yosef: normalizeZoneList(readZones('yosef'))
+      };
+
+      const durationsChanged = JSON.stringify(itemDurations) !== JSON.stringify(prevDurations);
+
+      state.config = {
+        ...state.config,
+        startTime,
+        shiftEndTime,
+        trafficFactor,
+        maxMassagePerTech,
+        slaDays,
+        muhammadAuto,
+        itemDurations,
+        techMaxCalls,
+        techZoneOverride
+      };
+
+      if (durationsChanged && Array.isArray(state.calls)) {
+        state.calls.forEach(call => {
+          if (!call.customDuration) {
+            call.estMinutes = estimateDurationMinutes(call);
+          }
+        });
+      }
+    }
+
+    function parseExcelFile(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const sheet = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+          if (!rows.length) { showToast('הקובץ ריק ולא נמצאו שורות.', 'warning'); return; }
+          const parsedCalls = rows.map((r, i) => {
+            const daysFromLast = Number(r['Days From Last Activity Date'] ?? r['daysFromLast'] ?? 0) || 0;
+            const phone = String(r['טלפון'] || r['טלפון נייד'] || r['נייד'] || r['Phone'] || '').trim();
+            const call = {
+              id: `${r['מספר פניה'] || 'ROW'}_${i}_${Date.now()}`,
+              ticketNo: String(r['מספר פניה'] || i + 1),
+              sapId: String(r['מזהה פניה - SAP'] || ''),
+              daysFromLast,
+              area: String(r['איזור'] || ''),
+              city: String(r['כתובת (עיר)'] || ''),
+              street: String(r['כתובת (רחוב)'] || ''),
+              phone,
+              timeWindow: 'any',
+              greenLine: String(r['מעבר לקו הירוק'] || 'לא'),
+              customerName: String(r['שם לקוח'] || ''),
+              techNotes: String(r['הערות לטכנאי'] || ''),
+              openDate: String(r['תאריך/שעת פתיחה'] || ''),
+              ticketAge: Number(r['גיל הפניה (ימים)'] ?? 0) || 0,
+              daysInStatus: Number(r['מספר ימים בסטטוס החדש'] ?? daysFromLast) || 0,
+              faultDesc: String(r['תיאור תקלה'] || ''),
+              itemGroup: String(r['קבוצת פריטים'] || ''),
+              coordStatus: 'pending',
+              earlyMorning: false,
+              locked: false,
+              travelMinutes: 0,
+              customTravel: false,
+              assignedTo: 'backlog',
+              order: i
+            };
+            call.estMinutes = estimateDurationMinutes(call);
+            return call;
+          });
+          state.diffSummary = computeReportDiff(parsedCalls);
+          state.calls = parsedCalls;
+          try { localStorage.setItem(PREV_REPORT_KEY, JSON.stringify(parsedCalls.map(c => ({ ticketNo: c.ticketNo, daysFromLast: c.daysFromLast })))); } catch (err) {}
+          state.fileName = file.name;
+          document.getElementById('file-status').textContent = `נטען: ${file.name} (${state.calls.length} קריאות)`;
+          buildSmartRoutes();
+          state.activeTab = 'nissim';
+          renderAll();
+        } catch (err) {
+          showToast('שגיאה בקריאת קובץ האקסל.', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function renderKpis() {
+      const total = state.calls.length;
+      const limit = Number(state.config.slaDays || 10);
+      const breaches = state.calls.filter(c => c.daysFromLast >= limit).length;
+      const warnings = state.calls.filter(c => c.daysFromLast >= Math.max(1, limit - 3) && c.daysFromLast < limit).length;
+      const assignedTech = ['nissim', 'israel', 'yosef'].reduce((acc, id) => acc + getTechCalls(id).length, 0);
+      const muhammadCnt = getTechCalls('muhammad').length;
+      const backlogCnt = getTechCalls('backlog').length;
+
+      const cards = [
+        { label: 'סה"כ קריאות', value: total, cls: 'text-slate-900' },
+        { label: 'חריגות SLA', value: breaches, cls: 'text-rose-600' },
+        { label: 'קרוב לחריגה', value: warnings, cls: 'text-amber-600' },
+        { label: 'שובצו ל-3 טכנאים', value: assignedTech, cls: 'text-blue-700' },
+        { label: 'מוחמד', value: muhammadCnt, cls: 'text-indigo-700' },
+        { label: 'יתרה להמשך', value: backlogCnt, cls: 'text-slate-600' }
+      ];
+
+      document.getElementById('kpi-strip').innerHTML = cards.map(k => `
+        <div class="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-bold text-slate-500">${k.label}</div>
+          <div class="text-2xl font-black ${k.cls} mt-0.5">${k.value}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderTabs() {
+      const tabs = [
+        { id: 'summary', label: 'סיכום יומי' },
+        { id: 'nissim', label: 'ניסים' },
+        { id: 'israel', label: 'ישראל' },
+        { id: 'yosef', label: 'יוסף' },
+        { id: 'muhammad', label: 'מוחמד' },
+        { id: 'backlog', label: 'יתרה להמשך' }
+      ];
+
+      document.getElementById('tabs-bar').innerHTML = tabs.map(t => {
+        const cnt = t.id === 'summary' ? state.calls.length : getTechCalls(t.id).length;
+        const active = state.activeTab === t.id;
+        return `
+          <button data-tab="${t.id}" class="tab-btn inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${
+            active ? 'border-blue-600 text-blue-700 bg-blue-50/50' : 'border-transparent text-slate-600 hover:text-slate-900'
+          }">
+            <span>${t.label}</span>
+            <span class="px-1.5 py-0.5 rounded-full text-[11px] ${active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}">${cnt}</span>
+          </button>
+        `;
+      }).join('');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeTab = btn.dataset.tab;
+          saveState();
+          renderAll();
+        });
+        const tid = btn.dataset.tab;
+        if (tid !== 'summary') {
+          btn.addEventListener('dragover', (e) => { e.preventDefault(); btn.classList.add('drag-over-tab'); });
+          btn.addEventListener('dragleave', () => btn.classList.remove('drag-over-tab'));
+          btn.addEventListener('drop', (e) => {
+            e.preventDefault();
+            btn.classList.remove('drag-over-tab');
+            const id = e.dataTransfer?.getData('text/plain') || draggedCallId;
+            if (id) reassignCall(id, tid);
+          });
+        }
+      });
+
+      const showRouteActions = ['nissim', 'israel', 'yosef', 'muhammad'].includes(state.activeTab);
+      ['btn-copy-wa', 'btn-recalc-travel', 'btn-sync-maps', 'btn-open-gmaps'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('hidden', !showRouteActions);
+        el.classList.toggle('inline-flex', showRouteActions);
+      });
+      const gmapsBtn = document.getElementById('btn-open-gmaps');
+      if (showRouteActions && gmapsBtn) {
+        const gmapsInfo = buildGoogleMapsRouteUrl(state.activeTab);
+        gmapsBtn.href = gmapsInfo.url;
+      }
+      const revBtn = document.getElementById('btn-reverse-route');
+      const showRev = ['nissim', 'israel', 'yosef', 'muhammad'].includes(state.activeTab);
+      revBtn.classList.toggle('hidden', !showRev);
+      revBtn.classList.toggle('inline-flex', showRev);
+    }
+
+    function renderBanner() {
+      const banner = document.getElementById('route-banner');
+      if (state.activeTab === 'summary') {
+        banner.innerHTML = `<span class="font-bold text-slate-700">תמונת מצב יומית לכל הצוות • לחץ על לשונית טכנאי לניהול קו, היפוך והעתקה לוואטסאפ</span>`;
+        return;
+      }
+      if (state.activeTab === 'backlog') {
+        banner.innerHTML = `<span class="font-bold text-slate-700">קריאות שנותרו להמשך (Backlog) • ניתן לשייך ידנית לכל טכנאי</span>`;
+        return;
+      }
+
+      const tech = TECHS[state.activeTab];
+      const list = getTechCalls(state.activeTab);
+      const totalTravel = list.reduce((s, c) => s + (c.travelMinutes || 0), 0);
+      const totalWork = list.reduce((s, c) => s + (c.estMinutes || 0), 0);
+      const massageCount = list.filter(isMassageCall).length;
+      const manualWorkCount = list.filter(c => c.customDuration).length;
+      const origin = state.activeTab === 'nissim'
+        ? (state.nissimBase || 'חריש')
+        : state.activeTab === 'muhammad'
+          ? (state.muhammadBase || 'ירושלים')
+          : tech.baseCity;
+      const homeCity = tech.homeCity && tech.homeCity !== '-' ? tech.homeCity : origin;
+      const target = state.config.techMaxCalls?.[state.activeTab];
+      const zonePref = normalizeZoneList(state.config.techZoneOverride?.[state.activeTab]);
+      const firstEarly = list[0]?.earlyMorning;
+      const startClock = firstEarly ? '08:30' : '09:00';
+      const endClock = formatMinutesToClock(startClock, totalTravel + totalWork);
+      const overShift = endClock > (state.config.shiftEndTime || '17:30');
+      const coordinated = list.filter(c => c.coordStatus === 'done').length;
+
+      banner.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2.5 py-1 rounded-lg border font-extrabold ${tech.badge}">${tech.name}</span>
+          <span>מוצא: <strong>${origin}</strong></span>
+          <span>• סיום לכיוון: <strong>${homeCity}</strong></span>
+          ${target !== undefined ? `<span>• יעד: <strong>${list.length}/${target}</strong></span>` : ''}
+          <span>• תואמו: <strong>${coordinated}/${list.length}</strong></span>
+          <span>• עיסוי: <strong>${massageCount}/${state.config.maxMassagePerTech || 3}</strong></span>
+          ${zonePref.length ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold">אזורים: ${zonePref.map(z => ZONE_LABELS[z]).join(', ')}</span>` : ''}
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-slate-700 font-semibold">
+          <span>נסיעות: <strong>${totalTravel} דק'</strong></span>
+          <span>עבודה משוערת: <strong>${totalWork} דק'</strong>${manualWorkCount ? ` <span class="text-[11px] text-amber-700">(${manualWorkCount} ידני)</span>` : ''}</span>
+          <span class="${overShift ? 'text-rose-700 font-extrabold' : 'text-emerald-700 font-bold'}">סיום משוער: ${endClock} ${overShift ? '⚠️ חריגת משמרת' : ''}</span>
+        </div>
+      `;
+    }
+
+    function getSnapshotDiffSummary() {
+      if (!state.snapshot || !Array.isArray(state.snapshot.assignments)) return null;
+      const snapMap = new Map(state.snapshot.assignments.map(a => [a.id, a]));
+      let moved = 0;
+      let added = 0;
+      let missing = 0;
+      state.calls.forEach(c => {
+        const prev = snapMap.get(c.id);
+        if (!prev) added++;
+        else if (prev.assignedTo !== c.assignedTo) moved++;
+      });
+      state.calls.forEach(c => snapMap.delete(c.id));
+      missing = snapMap.size;
+      return { moved, added, missing };
+    }
+
+    function renderDiffStrip() {
+      const strip = document.getElementById('diff-strip');
+      const parts = [];
+      if (state.diffSummary) {
+        const d = state.diffSummary;
+        parts.push(`השוואה לדוח קודם (${d.comparedAt}): <strong>+${d.added}</strong> חדשות, <strong>-${d.removed}</strong> נסגרו/נעלמו, <strong>${d.slaJumped}</strong> עלו ב-SLA`);
+      }
+      if (state.snapshot) {
+        const sd = getSnapshotDiffSummary();
+        const diffTxt = sd ? ` (הועברו: <strong>${sd.moved}</strong>, נוספו: <strong>+${sd.added}</strong>, הוסרו: <strong>-${sd.missing}</strong>)` : '';
+        parts.push(`Snapshot בוקר: <strong>${state.snapshot.savedAt}</strong>${diffTxt}`);
+      }
+      if (!parts.length) {
+        strip.classList.add('hidden');
+        strip.innerHTML = '';
+        return;
+      }
+      strip.classList.remove('hidden');
+      strip.innerHTML = `<div class="flex flex-wrap items-center gap-3 text-indigo-900 font-semibold">${parts.map(p => `<span>• ${p}</span>`).join('')}</div>`;
+    }
+
+    function renderSummary() {
+      const techs = ['nissim', 'israel', 'yosef', 'muhammad'];
+      const limit = Number(state.config.slaDays || 10);
+      return `
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          ${techs.map(tid => {
+            const t = TECHS[tid];
+            const list = getTechCalls(tid);
+            const travel = list.reduce((s, c) => s + (c.travelMinutes || 0), 0);
+            const work = list.reduce((s, c) => s + (c.estMinutes || 0), 0);
+            const massageCnt = list.filter(isMassageCall).length;
+            const breaches = list.filter(c => c.daysFromLast >= limit).length;
+            const origin = tid === 'nissim' ? (state.nissimBase || 'חריש') : t.baseCity;
+            return `
+              <div class="border border-slate-200 rounded-2xl p-4 bg-white flex flex-col justify-between gap-3">
+                <div>
+                  <div class="flex items-center justify-between">
+                    <span class="px-2.5 py-1 rounded-lg border text-xs font-extrabold ${t.badge}">${t.name}</span>
+                    <span class="text-xs font-bold text-slate-500">מוצא: ${origin}</span>
+                  </div>
+                  <div class="text-3xl font-black text-slate-900 mt-3">${list.length} <span class="text-sm font-semibold text-slate-500">קריאות</span></div>
+                  <div class="text-xs text-slate-600 mt-1">נסיעות: <strong>${travel} דק'</strong> • עבודה: <strong>${work} דק'</strong></div>
+                  <div class="text-xs text-slate-600 mt-0.5">כורסאות עיסוי: <strong>${massageCnt}</strong></div>
+                  <div class="text-xs mt-1 ${breaches ? 'text-rose-600 font-bold' : 'text-emerald-700 font-semibold'}">חריגות SLA: ${breaches}</div>
+                </div>
+                <button data-open-tab="${tid}" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer no-print">
+                  פתח קו של ${t.name}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderTable() {
+      const q = (document.getElementById('search-input').value || '').trim().toLowerCase();
+      const slaFilter = document.getElementById('filter-sla').value;
+
+      let list = state.activeTab === 'backlog' ? getTechCalls('backlog') : getTechCalls(state.activeTab);
+
+      if (q) {
+        list = list.filter(c =>
+          `${c.ticketNo} ${c.sapId} ${c.customerName} ${c.phone || ''} ${c.city} ${c.street} ${c.techNotes} ${c.itemGroup}`.toLowerCase().includes(q)
+        );
+      }
+      if (slaFilter !== 'all') {
+        list = list.filter(c => getSlaStatus(c.daysFromLast).key === slaFilter);
+      }
+      if (onlyIssuesFilter) {
+        list = list.filter(c => getDataQualityFlags(c).length > 0);
+      }
+
+      if (!list.length) {
+        return `<div class="py-12 text-center text-sm font-semibold text-slate-500">אין קריאות להצגה בלשונית זו לפי הסינון הנוכחי.</div>`;
+      }
+
+      let elapsed = 0;
+      const startClock = list[0]?.earlyMorning ? '08:30' : '09:00';
+
+      const rowsHtml = list.map((c, idx) => {
+        const sla = getSlaStatus(c.daysFromLast);
+        if (idx > 0) {
+          const prev = list[idx - 1];
+          elapsed += (prev.estMinutes || 0) + (c.travelMinutes || 0);
+        }
+        const eta = formatMinutesToClock(startClock, elapsed);
+        const farAlert = (c.distFromPrevKm || 0) > 45;
+        const isUrgent = /דחוף|אילוץ/.test(c.techNotes || '');
+        const missingAddress = !String(c.city || '').trim() || !String(c.street || '').trim();
+        const qualityFlags = getDataQualityFlags(c);
+        const status = c.coordStatus || 'pending';
+        const win = c.timeWindow || 'any';
+        const winConflict = (win === 'before13' && eta > '13:00') || (win === 'after12' && eta < '12:00');
+
+        return `
+          <tr draggable="true" data-drag-id="${c.id}" class="drag-row border-b border-slate-100 hover:bg-slate-50/80 text-xs sm:text-sm ${status === 'done' ? 'bg-emerald-50/35' : missingAddress ? 'bg-rose-50/40' : isUrgent ? 'bg-rose-50/50' : ''}">
+            <td class="py-2.5 px-2.5 font-black text-slate-700 text-center">
+              ${idx + 1}
+              ${c.locked ? '<span class="block text-[10px] text-amber-700">🔒</span>' : ''}
+            </td>
+            <td class="py-2.5 px-2.5 font-mono font-bold ${winConflict ? 'text-rose-700' : 'text-blue-700'} whitespace-nowrap">
+              <div>${eta} ${winConflict ? '⚠️' : ''}</div>
+              ${idx === 0 ? `<button type="button" data-early="${c.id}" class="mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer no-print ${c.earlyMorning ? 'bg-amber-200 text-amber-900' : 'bg-slate-100 text-slate-600'}">${c.earlyMorning ? '08:30 חריג' : '09:00 רגיל'}</button>` : ''}
+              <select data-win-id="${c.id}" class="win-select mt-0.5 block rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] font-bold text-slate-600 no-print">
+                <option value="any" ${win === 'any' ? 'selected' : ''}>כל היום</option>
+                <option value="before13" ${win === 'before13' ? 'selected' : ''}>לפני 13:00</option>
+                <option value="after12" ${win === 'after12' ? 'selected' : ''}>אחרי 12:00</option>
+              </select>
+            </td>
+            <td class="py-2.5 px-2.5 whitespace-nowrap">
+              <div class="flex items-center gap-1.5">
+                <span class="font-bold text-slate-900">#${c.ticketNo}${c.sapId ? ` <span class="text-slate-500 font-semibold">/ SAP ${c.sapId}</span>` : ''}</span>
+                ${isStoreCall(c) ? '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold">חנות</span>' : ''}
+                <button type="button" data-copy-id="${c.id}" class="p-1 rounded hover:bg-slate-200 text-slate-500 cursor-pointer no-print" title="העתק ק.ש + SAP + כתובת">
+                  <i data-lucide="copy" class="w-3 h-3"></i>
+                </button>
+                <button type="button" data-wa-customer="${c.id}" data-eta="${eta}" class="p-1 rounded hover:bg-emerald-100 text-emerald-700 cursor-pointer no-print" title="העתק הודעת הגעה ללקוח">
+                  <i data-lucide="message-square" class="w-3 h-3"></i>
+                </button>
+              </div>
+              <div class="text-[11px] text-slate-600">${c.customerName || '-'}${c.phone ? ` • <span dir="ltr" class="font-mono">${c.phone}</span>` : ''}</div>
+              ${qualityFlags.length ? `<div class="flex flex-wrap gap-1 mt-1">${qualityFlags.map(f => `<span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${f.cls}">${f.label}</span>`).join('')}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-2.5">
+              <div class="font-bold ${String(c.city || '').trim() ? 'text-slate-800' : 'text-rose-700'}">${String(c.city || '').trim() || 'חסרה עיר'}</div>
+              <div class="text-[11px] ${String(c.street || '').trim() ? 'text-slate-500' : 'text-rose-600 font-semibold'}">${String(c.street || '').trim() || 'חסר רחוב'}</div>
+              ${c.anchorCity ? `<div class="text-[10px] font-bold text-indigo-700 mt-0.5">📍 עוגן: ${c.anchorCity}</div>` : ''}
+              ${farAlert ? `<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">⚠️ ${c.distFromPrevKm} ק"מ</span>` : ''}
+            </td>
+            <td class="py-2.5 px-2.5 whitespace-nowrap no-print">
+              <select data-coord-id="${c.id}" class="coord-select rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold ${
+                status === 'done' ? 'text-emerald-700 border-emerald-300 bg-emerald-50' : status === 'no_answer' ? 'text-amber-700 border-amber-300 bg-amber-50' : 'text-slate-700'
+              }">
+                <option value="pending" ${status === 'pending' ? 'selected' : ''}>ממתין</option>
+                <option value="done" ${status === 'done' ? 'selected' : ''}>תואם</option>
+                <option value="no_answer" ${status === 'no_answer' ? 'selected' : ''}>לא ענה</option>
+              </select>
+            </td>
+            <td class="py-2.5 px-2.5 whitespace-nowrap">
+              <span class="px-2 py-0.5 rounded-full border text-[11px] font-bold ${sla.cls}">${sla.label}</span>
+            </td>
+            <td class="py-2.5 px-2.5 text-center">
+              <input type="number" min="0" max="240" value="${c.travelMinutes || 0}" data-travel-id="${c.id}" class="travel-input w-16 rounded-lg border border-slate-300 px-2 py-1 text-center text-xs font-bold" />
+            </td>
+            <td class="py-2.5 px-2.5 text-center">
+              <div class="inline-flex flex-col items-center gap-0.5">
+                <input type="number" min="5" max="300" value="${c.estMinutes || 40}" data-dur-id="${c.id}" class="dur-input w-16 rounded-lg border ${c.customDuration ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-slate-300 bg-white text-slate-800'} px-2 py-1 text-center text-xs font-bold" />
+                ${c.customDuration ? '<span class="text-[9px] font-bold text-amber-700">ידני</span>' : ''}
+              </div>
+            </td>
+            <td class="py-2.5 px-2.5 max-w-[280px] fault-notes-cell" data-full-notes="${String([
+              c.faultDesc ? `תקלה: ${c.faultDesc}` : '',
+              c.itemGroup ? `קבוצת פריטים: ${c.itemGroup}` : '',
+              c.techNotes ? `הערות לטכנאי: ${c.techNotes}` : ''
+            ].filter(Boolean).join('\n')).replace(/"/g, '&quot;')}">
+              <div class="text-xs font-bold text-slate-800 line-clamp-1">${c.faultDesc || c.itemGroup || '-'}</div>
+              <div class="text-[11px] text-slate-600 line-clamp-2 mt-0.5">${c.techNotes ? `הערות לטכנאי: ${c.techNotes}` : ''}</div>
+            </td>
+            <td class="py-2.5 px-2.5 whitespace-nowrap no-print">
+              <div class="flex items-center gap-1">
+                <button type="button" data-anchor-id="${c.id}" class="p-1.5 rounded-lg border ${c.anchorCity ? 'border-indigo-400 bg-indigo-50 text-indigo-800' : 'border-slate-200 hover:bg-slate-100 text-slate-600'} cursor-pointer" title="קבע עיר עוגן חלופית לנסיעה">
+                  <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                </button>
+                ${state.activeTab !== 'backlog' ? `<button type="button" data-fill-gap-id="${c.id}" class="p-1.5 rounded-lg border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-cyan-800 cursor-pointer" title="מצא חלופה מהיתרה (עד 15 ק&quot;מ)"><i data-lucide="radar" class="w-3.5 h-3.5"></i></button>` : ''}
+                <button data-lock-id="${c.id}" class="p-1.5 rounded-lg border ${c.locked ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-slate-200 hover:bg-slate-100 text-slate-600'} cursor-pointer" title="${c.locked ? 'בטל נעילה' : 'נעל עצירה'}">
+                  <i data-lucide="${c.locked ? 'lock' : 'unlock'}" class="w-3.5 h-3.5"></i>
+                </button>
+                <select data-reassign="${c.id}" class="reassign-select rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-xs font-semibold">
+                  ${Object.keys(TECHS).map(tid => `<option value="${tid}" ${c.assignedTo === tid ? 'selected' : ''}>${TECHS[tid].name}</option>`).join('')}
+                </select>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="table-wrap">
+          <table class="w-full text-right border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
+                <th class="py-2.5 px-2.5 text-center">#</th>
+                <th class="py-2.5 px-2.5">שעה</th>
+                <th class="py-2.5 px-2.5">פניה / לקוח</th>
+                <th class="py-2.5 px-2.5">כתובת</th>
+                <th class="py-2.5 px-2.5 no-print">תיאום</th>
+                <th class="py-2.5 px-2.5">SLA</th>
+                <th class="py-2.5 px-2.5 text-center">נסיעה (דק')</th>
+                <th class="py-2.5 px-2.5 text-center">עבודה (דק')</th>
+                <th class="py-2.5 px-2.5">תקלה והערות</th>
+                <th class="py-2.5 px-2.5 no-print">פעולות</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function bindTableEvents() {
+      document.querySelectorAll('.coord-select').forEach(sel => {
+        sel.addEventListener('change', () => updateCoordStatus(sel.dataset.coordId, sel.value));
+      });
+      document.querySelectorAll('.win-select').forEach(sel => {
+        sel.addEventListener('change', () => updateTimeWindow(sel.dataset.winId, sel.value));
+      });
+      document.querySelectorAll('.travel-input').forEach(inp => {
+        inp.addEventListener('change', () => updateCallTravel(inp.dataset.travelId, inp.value));
+      });
+      document.querySelectorAll('.dur-input').forEach(inp => {
+        inp.addEventListener('change', () => updateCallDuration(inp.dataset.durId, inp.value));
+      });
+      document.querySelectorAll('[data-copy-id]').forEach(btn => {
+        btn.addEventListener('click', () => copyTicketAndSap(btn.dataset.copyId));
+      });
+      document.querySelectorAll('[data-wa-customer]').forEach(btn => {
+        btn.addEventListener('click', () => copyCustomerArrivalMessage(btn.dataset.waCustomer, btn.dataset.eta));
+      });
+      document.querySelectorAll('[data-anchor-id]').forEach(btn => {
+        btn.addEventListener('click', () => setAnchorCityForCall(btn.dataset.anchorId));
+      });
+      document.querySelectorAll('[data-fill-gap-id]').forEach(btn => {
+        btn.addEventListener('click', () => openFillGapModal(btn.dataset.fillGapId));
+      });
+      document.querySelectorAll('[data-lock-id]').forEach(btn => {
+        btn.addEventListener('click', () => toggleLockCall(btn.dataset.lockId));
+      });
+      document.querySelectorAll('[data-early]').forEach(btn => {
+        btn.addEventListener('click', () => toggleEarlyMorning(btn.dataset.early));
+      });
+      document.querySelectorAll('.reassign-select').forEach(sel => {
+        sel.addEventListener('change', () => reassignCall(sel.dataset.reassign, sel.value));
+      });
+
+      // Drag & drop reordering inside table
+      let notesTooltip = document.getElementById('fault-notes-tooltip');
+      if (!notesTooltip) {
+        notesTooltip = document.createElement('div');
+        notesTooltip.id = 'fault-notes-tooltip';
+        notesTooltip.className = 'fault-notes-tooltip no-print';
+        document.body.appendChild(notesTooltip);
+      }
+
+      const positionTooltip = (e, cell) => {
+        const rawText = cell.getAttribute('data-full-notes') || '';
+        if (!rawText.trim()) {
+          notesTooltip.style.display = 'none';
+          return;
+        }
+        notesTooltip.textContent = rawText;
+        notesTooltip.style.display = 'block';
+        const rect = notesTooltip.getBoundingClientRect();
+        const pad = 12;
+        let left = (e.clientX || 0) - rect.width - pad;
+        if (left < pad) left = Math.min(window.innerWidth - rect.width - pad, (e.clientX || 0) + pad);
+        let top = (e.clientY || 0) + pad;
+        if (top + rect.height > window.innerHeight - pad) top = Math.max(pad, (e.clientY || 0) - rect.height - pad);
+        notesTooltip.style.left = `${left}px`;
+        notesTooltip.style.top = `${top}px`;
+      };
+
+      document.querySelectorAll('tr.drag-row').forEach(row => {
+        const notesCell = row.querySelector('.fault-notes-cell');
+        if (notesCell) {
+          notesCell.addEventListener('mouseenter', (e) => positionTooltip(e, notesCell));
+          notesCell.addEventListener('mousemove', (e) => positionTooltip(e, notesCell));
+          notesCell.addEventListener('mouseleave', () => { notesTooltip.style.display = 'none'; });
+        }
+        row.addEventListener('dragstart', (e) => {
+          notesTooltip.style.display = 'none';
+          draggedCallId = row.dataset.dragId;
+          e.dataTransfer?.setData('text/plain', draggedCallId);
+        });
+        row.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          row.classList.add('drag-over-row');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('drag-over-row'));
+        row.addEventListener('drop', (e) => {
+          e.preventDefault();
+          row.classList.remove('drag-over-row');
+          const sourceId = e.dataTransfer?.getData('text/plain') || draggedCallId;
+          const targetId = row.dataset.dragId;
+          if (!sourceId || !targetId || sourceId === targetId) return;
+          const src = state.calls.find(c => c.id === sourceId);
+          const tgt = state.calls.find(c => c.id === targetId);
+          if (!src || !tgt) return;
+
+          routeSyncToken++;
+          const oldTech = src.assignedTo;
+          const newTech = tgt.assignedTo;
+          src.assignedTo = newTech;
+
+          const list = getTechCalls(newTech).filter(c => c.id !== sourceId);
+          const targetIdx = list.findIndex(c => c.id === targetId);
+          list.splice(targetIdx >= 0 ? targetIdx : list.length, 0, src);
+          list.forEach((item, i) => { item.order = i; });
+
+          if (oldTech !== newTech) {
+            getTechCalls(oldTech).forEach((item, i) => { item.order = i; });
+            recalculateTravelTimesForTech(oldTech, true);
+          }
+          recalculateTravelTimesForTech(newTech, true);
+          saveState();
+          renderAll();
+        });
+      });
+    }
+
+    function renderAll() {
+      renderKpis();
+      renderTabs();
+      renderBanner();
+      renderDiffStrip();
+
+      const content = document.getElementById('tab-content');
+      if (state.activeTab === 'summary') {
+        content.innerHTML = renderSummary();
+        content.querySelectorAll('[data-open-tab]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.activeTab = btn.dataset.openTab;
+            saveState();
+            renderAll();
+          });
+        });
+      } else {
+        content.innerHTML = renderTable();
+        bindTableEvents();
+      }
+
+      if (mapVisible) renderLiveMap();
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+    }
+
+    function renderLocalIsraelBasemap() {
+      if (!leafletMap || typeof L === 'undefined') return;
+      if (!leafletBaseGroup) {
+        leafletBaseGroup = L.layerGroup().addTo(leafletMap);
+      }
+      leafletBaseGroup.clearLayers();
+
+      // ים התיכון (רקע כחול בסגנון גוגל מפות)
+      const seaBounds = [[30.5, 32.5], [33.6, 36.2]];
+      L.rectangle(seaBounds, { stroke: false, fillColor: '#a3ccff', fillOpacity: 1, interactive: false }).addTo(leafletBaseGroup);
+
+      // שטח יבשתי מפורט של ארץ ישראל (צפון -> חוף -> נגב -> אילת)
+      const israelLandmass = [
+        [33.33, 35.57], [33.24, 35.12], [33.09, 35.10], [32.93, 35.07],
+        [32.83, 34.96], [32.69, 34.93], [32.44, 34.88], [32.32, 34.84],
+        [32.16, 34.79], [32.08, 34.76], [32.01, 34.74], [31.97, 34.74],
+        [31.80, 34.63], [31.67, 34.55], [31.50, 34.43], [31.22, 34.26],
+        [30.95, 34.36], [30.40, 34.65], [29.55, 34.95], [29.55, 35.05],
+        [30.10, 35.18], [30.90, 35.38], [31.18, 35.52], [31.55, 35.54],
+        [32.00, 35.55], [32.55, 35.62], [32.85, 35.63], [33.25, 35.82]
+      ];
+      L.polygon(israelLandmass, {
+        color: '#cbd5e1',
+        weight: 2,
+        fillColor: '#f4f1ea',
+        fillOpacity: 1,
+        interactive: false
+      }).addTo(leafletBaseGroup);
+
+      // אזורים ירוקים (פארקים/יערות/עמקים בסגנון גוגל מפות)
+      const greenZones = [
+        [[32.84, 34.97], [32.72, 35.16], [32.63, 35.04], [32.74, 34.94]], // הכרמל
+        [[32.75, 35.12], [32.66, 35.38], [32.54, 35.30], [32.63, 35.05]], // עמק יזרעאל
+        [[32.16, 34.82], [32.13, 34.89], [32.08, 34.88], [32.10, 34.81]], // פארק הירקון
+        [[31.84, 34.96], [31.74, 35.15], [31.66, 35.04], [31.75, 34.90]]  // הרי ירושלים / בן שמן
+      ];
+      greenZones.forEach(poly => {
+        L.polygon(poly, { stroke: false, fillColor: '#cde8c4', fillOpacity: 0.72, interactive: false }).addTo(leafletBaseGroup);
+      });
+
+      // כבישים ראשיים עם קו מתאר לבן + מילוי צהוב/כתום (כמו גוגל מפות)
+      const highways = [
+        { pts: [[33.09, 35.11], [32.83, 34.98], [32.44, 34.91], [32.32, 34.86], [32.09, 34.78]], color: '#facc15', weight: 4.5, label: '2', pos: [32.32, 34.86] },
+        { pts: [[32.93, 35.08], [32.82, 35.09], [32.55, 35.02], [32.16, 34.87], [32.00, 34.79], [31.80, 34.65], [31.67, 34.57]], color: '#fde047', weight: 3.5, label: '4', pos: [32.16, 34.87] },
+        { pts: [[32.72, 35.11], [32.46, 35.04], [32.27, 34.98], [32.09, 34.96], [31.91, 34.94], [31.74, 34.84], [31.36, 34.80]], color: '#f59e0b', weight: 4.5, label: '6', pos: [32.46, 35.04] },
+        { pts: [[32.16, 34.79], [32.12, 34.96], [32.10, 35.18]], color: '#facc15', weight: 3.4, label: '5', pos: [32.12, 34.98] },
+        { pts: [[31.84, 34.74], [31.82, 34.88], [31.80, 34.99]], color: '#fde047', weight: 3.0, label: '7', pos: [31.82, 34.88] },
+        { pts: [[32.08, 34.79], [31.94, 34.94], [31.80, 35.10], [31.78, 35.21]], color: '#facc15', weight: 4.2, label: '1', pos: [31.88, 35.02] },
+        { pts: [[31.90, 34.92], [31.89, 35.03], [31.84, 35.15]], color: '#fde047', weight: 3.0, label: '443', pos: [31.89, 35.03] },
+        { pts: [[32.44, 34.92], [32.56, 35.06], [32.63, 35.26], [32.70, 35.42], [32.86, 35.56]], color: '#f59e0b', weight: 3.6, label: '65', pos: [32.60, 35.16] },
+        { pts: [[32.69, 34.95], [32.73, 35.11], [32.84, 35.16]], color: '#fde047', weight: 3.0, label: '70', pos: [32.73, 35.11] },
+        { pts: [[32.71, 35.11], [32.72, 35.31], [32.79, 35.53]], color: '#fde047', weight: 3.0, label: '77', pos: [32.72, 35.31] },
+        { pts: [[32.92, 35.08], [32.96, 35.29], [33.01, 35.52]], color: '#fde047', weight: 3.0, label: '85', pos: [32.96, 35.29] },
+        { pts: [[33.01, 35.10], [33.01, 35.27], [33.05, 35.44]], color: '#fde047', weight: 2.8, label: '89', pos: [33.01, 35.27] },
+        { pts: [[33.18, 35.57], [32.79, 35.55], [32.20, 35.54], [31.70, 35.46], [31.10, 35.36], [30.40, 35.16], [29.56, 35.01]], color: '#f59e0b', weight: 3.4, label: '90', pos: [32.20, 35.54] },
+        { pts: [[31.80, 34.65], [31.60, 34.72], [31.25, 34.79], [30.60, 34.80], [29.56, 34.95]], color: '#fde047', weight: 3.5, label: '40', pos: [31.25, 34.79] },
+        { pts: [[31.25, 34.79], [31.13, 35.03], [31.05, 35.22]], color: '#fde047', weight: 3.0, label: '25', pos: [31.13, 35.03] }
+      ];
+      highways.forEach(h => {
+        L.polyline(h.pts, { color: '#ffffff', weight: h.weight + 2.5, opacity: 0.95, interactive: false }).addTo(leafletBaseGroup);
+        L.polyline(h.pts, { color: h.color, weight: h.weight, opacity: 0.95, interactive: false }).addTo(leafletBaseGroup);
+        L.marker(h.pos, {
+          interactive: false,
+          icon: L.divIcon({ className: 'gmaps-city-label', html: `<div class="gmaps-hw-badge">${h.label}</div>` })
+        }).addTo(leafletBaseGroup);
+      });
+
+      // תוויות ערים ויישובים נוספים בסגנון גוגל מפות
+      const labels = [
+        ['קריית שמונה', [33.207, 35.570]],
+        ['צפת', [32.964, 35.496]],
+        ['מעלות', [33.016, 35.271]],
+        ['נהריה', [33.005, 35.098]],
+        ['עכו', [32.927, 35.081]],
+        ['כרמיאל', [32.919, 35.290]],
+        ['טבריה', [32.792, 35.531]],
+        ['חיפה', [32.794, 34.989]],
+        ['קריות', [32.835, 35.085]],
+        ['יקנעם', [32.659, 35.107]],
+        ['נצרת', [32.699, 35.303]],
+        ['עפולה', [32.607, 35.289]],
+        ['זכרון יעקב', [32.570, 34.951]],
+        ['חריש', [32.459, 35.044]],
+        ['חדרה', [32.434, 34.919]],
+        ['נתניה', [32.321, 34.853]],
+        ['כפר סבא', [32.175, 34.906]],
+        ['רעננה', [32.184, 34.871]],
+        ['הרצליה', [32.162, 34.791]],
+        ['הוד השרון', [32.150, 34.888]],
+        ['ראש העין', [32.095, 34.956]],
+        ['פתח תקווה', [32.084, 34.887]],
+        ['תל אביב', [32.085, 34.781]],
+        ['רמת גן / ב"ב', [32.075, 34.828]],
+        ['חולון / בת ים', [32.013, 34.762]],
+        ['אריאל', [32.106, 35.184]],
+        ['ראשון לציון', [31.973, 34.792]],
+        ['רמלה / לוד', [31.935, 34.880]],
+        ['רחובות / נס ציונה', [31.905, 34.805]],
+        ['מודיעין', [31.896, 35.010]],
+        ['יבנה', [31.878, 34.739]],
+        ['בית שמש', [31.751, 34.988]],
+        ['ירושלים', [31.768, 35.213]],
+        ['מעלה אדומים', [31.777, 35.298]],
+        ['אשדוד', [31.804, 34.655]],
+        ['קריית גת', [31.609, 34.771]],
+        ['אשקלון', [31.668, 34.574]],
+        ['באר שבע', [31.253, 34.791]],
+        ['דימונה', [31.069, 35.033]],
+        ['אילת', [29.558, 34.948]]
+      ];
+      labels.forEach(([name, pt]) => {
+        L.marker(pt, {
+          interactive: false,
+          icon: L.divIcon({
+            className: 'gmaps-city-label',
+            html: `<div class="gmaps-city-pill">${name}</div>`
+          })
+        }).addTo(leafletBaseGroup);
+      });
+    }
+
+    function applyMapTileProvider(mode = mapProviderMode) {
+      if (!leafletMap || typeof L === 'undefined') return;
+      const statusEl = document.getElementById('map-layer-status');
+      if (activeTileLayer) {
+        try { leafletMap.removeLayer(activeTileLayer); } catch (e) {}
+        activeTileLayer = null;
+      }
+
+      renderLocalIsraelBasemap();
+
+      if (mode === 'local') {
+        if (statusEl) statusEl.textContent = 'מצב מפה: מפת ישראל מקומית (ללא שרת חיצוני)';
+        return;
+      }
+
+      const providers = mode === 'esri'
+        ? [{ name: 'Esri רחובות', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', opts: { maxZoom: 19, attribution: '&copy; Esri' } }]
+        : mode === 'carto'
+          ? [{ name: 'Carto נקי', url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', opts: { subdomains: 'abcd', maxZoom: 19, attribution: '&copy; CARTO & OSM' } }]
+          : [
+              { name: 'Carto נקי', url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', opts: { subdomains: 'abcd', maxZoom: 19, attribution: '&copy; CARTO & OSM' } },
+              { name: 'Esri רחובות', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', opts: { maxZoom: 19, attribution: '&copy; Esri' } }
+            ];
+
+      let idx = 0;
+      let tileErrors = 0;
+      const mountProvider = (pIdx) => {
+        const p = providers[pIdx];
+        if (!p) {
+          if (statusEl) statusEl.textContent = 'מצב מפה: מפת ישראל מקומית (גיבוי)';
+          return;
+        }
+        const layer = L.tileLayer(p.url, p.opts);
+        layer.on('tileload', () => {
+          if (statusEl) statusEl.textContent = `מצב מפה: ${p.name} (פעיל)`;
+        });
+        layer.on('tileerror', () => {
+          tileErrors++;
+          if (tileErrors >= 3) {
+            try { leafletMap.removeLayer(layer); } catch (e) {}
+            tileErrors = 0;
+            idx++;
+            if (idx < providers.length) {
+              mountProvider(idx);
+            } else if (statusEl) {
+              statusEl.textContent = 'מצב מפה: מפת ישראל מקומית (403 נחסם)';
+            }
+          }
+        });
+        activeTileLayer = layer;
+        layer.addTo(leafletMap);
+        if (statusEl) statusEl.textContent = `מצב מפה: טוען ${p.name}...`;
+      };
+      mountProvider(0);
+    }
+
+    function renderLiveMap() {
+      const wrapper = document.getElementById('map-wrapper');
+      const panel = document.getElementById('map-panel');
+      if (!wrapper || !panel) return;
+
+      if (typeof L === 'undefined') {
+        renderFallbackIsraelMap(panel);
+        return;
+      }
+
+      if (!leafletMap) {
+        leafletMap = L.map(panel, { preferCanvas: true }).setView([32.0956, 34.9566], 9);
+        leafletLayerGroup = L.layerGroup().addTo(leafletMap);
+        applyMapTileProvider(mapProviderMode);
+      }
+      leafletLayerGroup.clearLayers();
+      const bounds = [];
+
+      ['nissim', 'israel', 'yosef', 'muhammad', 'backlog'].forEach(tid => {
+        const list = getTechCalls(tid);
+        if (!list.length) return;
+        const color = TECH_MAP_COLORS[tid] || '#64748b';
+        const linePts = [];
+
+        if (tid !== 'backlog') {
+          const originCity = tid === 'nissim'
+            ? (state.nissimBase || 'חריש')
+            : tid === 'muhammad'
+              ? (state.muhammadBase || 'ירושלים')
+              : TECHS[tid].baseCity;
+          linePts.push(getCoords(originCity));
+        }
+
+        list.forEach((c, idx) => {
+          const coords = getCallCoords(c);
+          if (!coords || !Array.isArray(coords)) return;
+          linePts.push(coords);
+          bounds.push(coords);
+          const marker = L.circleMarker(coords, {
+            radius: tid === 'backlog' ? 5 : 8,
+            color: '#fff',
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 0.92
+          }).addTo(leafletLayerGroup);
+          marker.bindPopup(`<div dir="rtl" style="font-family:Heebo,sans-serif;font-size:12px;">
+            <strong>${TECHS[tid].name}${tid !== 'backlog' ? ` • עצירה #${idx + 1}` : ''}</strong><br/>
+            #${c.ticketNo} — ${c.customerName || ''}<br/>
+            ${c.city || ''} ${c.street || ''}
+          </div>`);
+        });
+
+        if (tid !== 'backlog' && linePts.length > 1) {
+          L.polyline(linePts, { color, weight: 3, opacity: 0.75 }).addTo(leafletLayerGroup);
+        }
+      });
+
+      setTimeout(() => {
+        leafletMap.invalidateSize();
+        if (bounds.length) leafletMap.fitBounds(bounds, { padding: [30, 30] });
+      }, 80);
+    }
+
+    function renderFallbackIsraelMap(panel) {
+      const statusEl = document.getElementById('map-layer-status');
+      if (statusEl) statusEl.textContent = 'מצב מפה: מפת ארץ ישראל מובנית (SVG)';
+
+      const latMin = 31.4, latMax = 33.15;
+      const lonMin = 34.4, lonMax = 35.65;
+      const toSvg = ([lat, lon]) => {
+        const x = ((lon - lonMin) / (lonMax - lonMin)) * 600;
+        const y = (1 - (lat - latMin) / (latMax - latMin)) * 470;
+        return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+      };
+
+      const landPts = [
+        [33.10, 35.11], [32.93, 35.07], [32.83, 34.96], [32.69, 34.93],
+        [32.44, 34.88], [32.32, 34.84], [32.16, 34.79], [32.08, 34.76],
+        [32.01, 34.74], [31.97, 34.74], [31.80, 34.63], [31.67, 34.55],
+        [31.40, 34.45], [31.40, 35.55], [32.85, 35.63], [33.15, 35.60]
+      ].map(toSvg).map(p => p.join(',')).join(' ');
+
+      const routesSvg = ['nissim', 'israel', 'yosef', 'muhammad', 'backlog'].map(tid => {
+        const list = getTechCalls(tid);
+        if (!list.length) return '';
+        const color = TECH_MAP_COLORS[tid] || '#64748b';
+        const pts = [];
+        if (tid !== 'backlog') {
+          const originCity = tid === 'nissim'
+            ? (state.nissimBase || 'חריש')
+            : tid === 'muhammad'
+              ? (state.muhammadBase || 'ירושלים')
+              : TECHS[tid].baseCity;
+          pts.push(toSvg(getCoords(originCity)));
+        }
+        const markers = list.map((c, idx) => {
+          const [x, y] = toSvg(getCallCoords(c));
+          pts.push([x, y]);
+          const r = tid === 'backlog' ? 4 : 6.5;
+          return `<g>
+            <circle cx="${x}" cy="${y}" r="${r}" fill="${color}" stroke="#ffffff" stroke-width="2"></circle>
+            <title>${TECHS[tid].name} #${idx + 1} - ${c.city || ''} (${c.customerName || ''})</title>
+          </g>`;
+        }).join('');
+        const poly = tid !== 'backlog' && pts.length > 1
+          ? `<polyline fill="none" stroke="${color}" stroke-width="3" stroke-opacity="0.82" points="${pts.map(p => p.join(',')).join(' ')}"></polyline>`
+          : '';
+        return poly + markers;
+      }).join('');
+
+      const svgRoads = [
+        { pts: [[33.09, 35.11], [32.83, 34.98], [32.44, 34.91], [32.32, 34.86], [32.09, 34.78]], color: '#facc15', w: 3.5 },
+        { pts: [[32.93, 35.08], [32.82, 35.09], [32.55, 35.02], [32.16, 34.87], [32.00, 34.79], [31.80, 34.65], [31.67, 34.57]], color: '#fde047', w: 2.8 },
+        { pts: [[32.72, 35.11], [32.46, 35.04], [32.27, 34.98], [32.09, 34.96], [31.91, 34.94], [31.74, 34.84], [31.40, 34.80]], color: '#f59e0b', w: 3.5 },
+        { pts: [[32.16, 34.79], [32.12, 34.96], [32.10, 35.18]], color: '#facc15', w: 2.6 },
+        { pts: [[32.08, 34.79], [31.94, 34.94], [31.80, 35.10], [31.78, 35.21]], color: '#facc15', w: 3.2 },
+        { pts: [[32.44, 34.92], [32.56, 35.06], [32.63, 35.26], [32.70, 35.42]], color: '#f59e0b', w: 2.8 },
+        { pts: [[31.80, 34.65], [31.60, 34.72], [31.40, 34.78]], color: '#fde047', w: 2.8 }
+      ].map(r => {
+        const pStr = r.pts.map(toSvg).map(p => p.join(',')).join(' ');
+        return `<polyline fill="none" stroke="#ffffff" stroke-width="${r.w + 2}" stroke-opacity="0.9" points="${pStr}"></polyline>
+                <polyline fill="none" stroke="${r.color}" stroke-width="${r.w}" stroke-opacity="0.95" points="${pStr}"></polyline>`;
+      }).join('');
+
+      const svgCities = [
+        ['נהריה', [33.005, 35.098]], ['עכו', [32.927, 35.081]], ['כרמיאל', [32.919, 35.290]],
+        ['חיפה', [32.794, 34.989]], ['קריות', [32.835, 35.085]], ['נצרת', [32.699, 35.303]],
+        ['חריש', [32.459, 35.044]], ['חדרה', [32.434, 34.919]], ['נתניה', [32.321, 34.853]],
+        ['כפר סבא', [32.175, 34.906]], ['ראש העין', [32.095, 34.956]], ['פ"ת', [32.084, 34.887]],
+        ['תל אביב', [32.085, 34.781]], ['חולון', [32.011, 34.774]], ['ראשל"צ', [31.973, 34.792]],
+        ['רחובות', [31.892, 34.811]], ['מודיעין', [31.896, 35.010]], ['ירושלים', [31.768, 35.213]],
+        ['אשדוד', [31.804, 34.655]], ['אשקלון', [31.668, 34.574]]
+      ].map(([name, pt]) => {
+        const [x, y] = toSvg(pt);
+        return `<g transform="translate(${x}, ${y - 9})">
+          <rect x="-26" y="-8" width="52" height="14" rx="7" fill="rgba(255,255,255,0.92)" stroke="rgba(15,23,42,0.18)" stroke-width="0.8"></rect>
+          <text x="0" y="2" text-anchor="middle" font-size="8" font-weight="800" fill="#1e293b">${name}</text>
+        </g>`;
+      }).join('');
+
+      panel.innerHTML = `
+        <svg viewBox="0 0 600 470" class="w-full h-full bg-[#a3ccff]" dir="ltr">
+          <polygon points="${landPts}" fill="#f4f1ea" stroke="#cbd5e1" stroke-width="2"></polygon>
+          ${svgRoads}
+          ${routesSvg}
+          ${svgCities}
+        </svg>
+      `;
+    }
+
+    function openFillGapModal(anchorCallId) {
+      const anchorCall = state.calls.find(c => c.id === anchorCallId);
+      if (!anchorCall || anchorCall.assignedTo === 'backlog') return;
+      const targetTech = anchorCall.assignedTo;
+      const anchorCoords = getCallCoords(anchorCall);
+      const candidates = getTechCalls('backlog')
+        .map(c => ({ call: c, distKm: haversineKm(anchorCoords, getCallCoords(c)) }))
+        .filter(x => x.distKm <= 15)
+        .sort((a, b) => a.distKm - b.distKm || (b.call.daysFromLast || 0) - (a.call.daysFromLast || 0));
+
+      document.getElementById('fill-gap-subtitle').textContent =
+        `במקום / ליד #${anchorCall.ticketNo} (${anchorCall.city}) בקו של ${TECHS[targetTech]?.name || ''}:`;
+
+      const listEl = document.getElementById('fill-gap-list');
+      if (!candidates.length) {
+        listEl.innerHTML = `<div class="py-6 text-center text-sm font-semibold text-slate-500">לא נמצאו קריאות ב"יתרה להמשך" ברדיוס של 15 ק"מ.</div>`;
+      } else {
+        listEl.innerHTML = candidates.map(({ call, distKm }) => `
+          <div class="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs">
+            <div>
+              <div class="font-bold text-slate-900">#${call.ticketNo} — ${call.customerName || '-'} <span class="text-cyan-700 font-extrabold">(${distKm.toFixed(1)} ק"מ)</span></div>
+              <div class="text-slate-600">${call.city || ''} ${call.street || ''} • SLA: ${call.daysFromLast} ימים</div>
+            </div>
+            <button type="button" data-pick-replacement="${call.id}" data-target-tech="${targetTech}" class="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white font-bold cursor-pointer">שבץ עכשיו</button>
+          </div>
+        `).join('');
+        listEl.querySelectorAll('[data-pick-replacement]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            reassignCall(btn.dataset.pickReplacement, btn.dataset.targetTech);
+            document.getElementById('fill-gap-modal').classList.add('hidden');
+          });
+        });
+      }
+      document.getElementById('fill-gap-modal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function setAnchorCityForCall(id) {
+      const call = state.calls.find(c => c.id === id);
+      if (!call) return;
+      const input = window.prompt(`הזן עיר עוגן חלופית לחישוב נסיעה עבור #${call.ticketNo} (${call.city || 'ללא עיר'}).\nהשאר ריק כדי לבטל עוגן:`, call.anchorCity || '');
+      if (input === null) return;
+      call.anchorCity = input.trim();
+      recalculateTravelTimesForTech(call.assignedTo, true);
+      saveState();
+      renderAll();
+      showToast(call.anchorCity ? `הוגדר עוגן נסיעה: ${call.anchorCity}` : 'עוגן הנסיעה בוטל.', 'info');
+    }
+
+    function exportBackupJson() {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        state: {
+          activeTab: state.activeTab,
+          fileName: state.fileName,
+          calls: state.calls,
+          diffSummary: state.diffSummary,
+          snapshot: state.snapshot,
+          nissimBase: state.nissimBase,
+          config: state.config
+        }
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dispatch_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('קובץ גיבוי JSON הורד בהצלחה.', 'success');
+    }
+
+    function importBackupJson(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          const nextState = parsed.state || parsed;
+          if (!Array.isArray(nextState.calls)) { showToast('קובץ הגיבוי לא תקין.', 'error'); return; }
+          state = {
+            ...state,
+            ...nextState,
+            config: {
+              ...state.config,
+              ...(nextState.config || {}),
+              itemDurations: { ...state.config.itemDurations, ...(nextState.config?.itemDurations || {}) },
+              techMaxCalls: { ...state.config.techMaxCalls, ...(nextState.config?.techMaxCalls || {}) },
+              techZoneOverride: {
+                nissim: normalizeZoneList(nextState.config?.techZoneOverride?.nissim),
+                israel: normalizeZoneList(nextState.config?.techZoneOverride?.israel),
+                yosef: normalizeZoneList(nextState.config?.techZoneOverride?.yosef)
+              }
+            }
+          };
+          saveState();
+          applyConfigToInputs();
+          renderAll();
+          showToast(`הגיבוי שוחזר בהצלחה (${state.calls.length} קריאות).`, 'success');
+        } catch (err) {
+          showToast('שגיאה בקריאת קובץ הגיבוי JSON.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function copyCustomerArrivalMessage(id, eta) {
+      const call = state.calls.find(c => c.id === id);
+      if (!call) return;
+      const techName = TECHS[call.assignedTo]?.name || 'הטכנאי';
+      const msg = `שלום ${call.customerName || 'לקוח יקר'}, טכנאי השירות (${techName}) מתוכנן להגיע אליך היום סביב השעה ${eta} לכתובת ${call.city || ''} ${call.street || ''}. נשמח לזמינותך.`;
+      const ta = document.createElement('textarea');
+      ta.value = msg;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('הודעת הגעה ללקוח הועתקה.', 'success');
+    }
+
+    function updateTimeWindow(id, win) {
+      const call = state.calls.find(c => c.id === id);
+      if (!call) return;
+      call.timeWindow = win;
+      saveState();
+      renderAll();
+    }
+
+    function copyWhatsAppForActiveTab() {
+      const tid = state.activeTab;
+      if (!['nissim', 'israel', 'yosef', 'muhammad'].includes(tid)) return;
+      const list = getTechCalls(tid);
+      if (!list.length) { showToast('אין קריאות בקו הזה להעתקה.', 'warning'); return; }
+      const origin = tid === 'nissim'
+        ? (state.nissimBase || 'חריש')
+        : tid === 'muhammad'
+          ? (state.muhammadBase || 'ירושלים')
+          : TECHS[tid].baseCity;
+      const startClock = list[0]?.earlyMorning ? '08:30' : '09:00';
+      const gmapsInfo = buildGoogleMapsRouteUrl(tid);
+      let elapsed = 0;
+      const lines = [
+        `🚚 *קו שירות - ${TECHS[tid].name}* (מוצא: ${origin})`,
+        `שעת יעד לקוח ראשון: ${startClock}`,
+        ...(gmapsInfo.hasStops ? [`🗺️ *מסלול בגוגל מפות:* ${gmapsInfo.url}`] : []),
+        ''
+      ];
+      list.forEach((c, i) => {
+        if (i > 0) { const prev = list[i - 1]; elapsed += (prev.estMinutes || 0) + (c.travelMinutes || 0); }
+        const eta = formatMinutesToClock(startClock, elapsed);
+        const sapPart = c.sapId ? ` / SAP ${c.sapId}` : '';
+        const phonePart = c.phone ? ` | ${c.phone}` : '';
+        lines.push(`${i + 1}. *${eta}* | #${c.ticketNo}${sapPart} - ${c.customerName}${phonePart} (${c.city} ${c.street || ''}) | נסיעה ${c.travelMinutes}ד' / עבודה ${c.estMinutes}ד'`);
+      });
+      const ta = document.createElement('textarea');
+      ta.value = lines.join('\n');
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(`הקו של ${TECHS[tid].name} הועתק לוואטסאפ (כולל קישור מפה)!`, 'success');
+    }
+
+    function buildGoogleMapsRouteUrl(techId) {
+      const list = getTechCalls(techId);
+      const originCity = techId === 'nissim'
+        ? (state.nissimBase || 'חריש')
+        : techId === 'muhammad'
+          ? (state.muhammadBase || 'ירושלים')
+          : (TECHS[techId]?.baseCity || 'ראש העין');
+      if (!list.length) return { url: `https://www.google.com/maps/search/?api=1&hl=iw&query=${encodeURIComponent(originCity)}`, hasStops: false, total: 0, truncated: false };
+      const cleanStreet = s => String(s || '').replace(/דירה\s*\S+|קומה\s*\S+|כניסה\s*\S+|בניין\s*\S+|אגף\s*\S+|,/g, ' ').replace(/\s+/g, ' ').trim();
+      const stops = list.map(c => [cleanStreet(c.street), String(c.city || '').trim()].filter(Boolean).join(' ')).filter(Boolean);
+      const limited = stops.slice(0, 10);
+      const params = new URLSearchParams({ api: '1', hl: 'iw', origin: originCity, destination: limited[limited.length - 1], travelmode: 'driving' });
+      if (limited.length > 1) params.set('waypoints', limited.slice(0, -1).join('|'));
+      return { url: `https://www.google.com/maps/dir/?${params.toString()}`, hasStops: true, total: stops.length, truncated: stops.length > 10 };
+    }
+
+    function exportRoutesToExcel() {
+      if (!state.calls.length) return;
+      const wb = XLSX.utils.book_new();
+      ['nissim', 'israel', 'yosef', 'muhammad', 'backlog'].forEach(tid => {
+        const rows = getTechCalls(tid).map((c, i) => ({
+          'סדר': i + 1, 'מספר פניה': c.ticketNo, 'מזהה פניה - SAP': c.sapId || '',
+          'שם לקוח': c.customerName, 'טלפון': c.phone || '', 'עיר': c.city, 'רחוב': c.street,
+          'Days From Last Activity Date': c.daysFromLast, 'נסיעה (דק)': c.travelMinutes,
+          'עבודה (דק)': c.estMinutes, 'סטטוס תיאום': c.coordStatus || 'pending', 'הערות לטכנאי': c.techNotes
+        }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), TECHS[tid].name.slice(0, 30));
+      });
+      XLSX.writeFile(wb, `שיבוץ_קווים_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('קובץ האקסל יוצא בהצלחה!', 'success');
+    }
+
+    function init() {
+      try {
+        loadState();
+        applyConfigToInputs();
+        renderAll();
+      } catch (err) {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        document.body.innerHTML = `
+          <div dir="rtl" class="min-h-screen flex items-center justify-center p-6 bg-slate-50">
+            <div class="max-w-md w-full bg-white border border-rose-200 rounded-2xl p-6 shadow-sm text-right">
+              <h2 class="text-lg font-black text-rose-700 mb-2">שגיאה בטעינת המערכת</h2>
+              <p class="text-sm text-slate-600 mb-4">זוהו נתונים שמורים פגומים או תקלה באתחול. לחץ על טעינה מחדש.</p>
+              <button onclick="location.reload()" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-bold cursor-pointer">טען מחדש</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const dropzone = document.getElementById('dropzone');
+      const fileInput = document.getElementById('excel-upload');
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('border-blue-500', 'bg-blue-50/40'); });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-blue-500', 'bg-blue-50/40'));
+      dropzone.addEventListener('drop', e => { e.preventDefault(); dropzone.classList.remove('border-blue-500', 'bg-blue-50/40'); if (e.dataTransfer.files?.[0]) parseExcelFile(e.dataTransfer.files[0]); });
+      fileInput.addEventListener('change', e => { if (e.target.files?.[0]) parseExcelFile(e.target.files[0]); });
+      document.getElementById('btn-toggle-map')?.addEventListener('click', () => {
+        mapVisible = !mapVisible;
+        document.getElementById('map-wrapper').classList.toggle('hidden', !mapVisible);
+        if (mapVisible) renderLiveMap();
+      });
+      document.getElementById('map-provider-select')?.addEventListener('change', (e) => {
+        mapProviderMode = e.target.value || 'local';
+        if (leafletMap) applyMapTileProvider(mapProviderMode);
+        if (mapVisible) renderLiveMap();
+      });
+      document.getElementById('btn-reload-map')?.addEventListener('click', () => {
+        if (leafletMap) applyMapTileProvider(mapProviderMode);
+        if (mapVisible) renderLiveMap();
+        showToast('שכבת המפה רועננה.', 'info');
+      });
+      document.getElementById('btn-close-map').addEventListener('click', () => {
+        mapVisible = false;
+        document.getElementById('map-wrapper').classList.add('hidden');
+      });
+      document.getElementById('btn-copy-exec-wa').addEventListener('click', copyExecutiveWhatsAppReport);
+      document.getElementById('btn-close-exec-modal')?.addEventListener('click', () => {
+        document.getElementById('exec-report-modal')?.classList.add('hidden');
+      });
+      document.getElementById('btn-exec-copy-now')?.addEventListener('click', () => {
+        const txt = document.getElementById('exec-report-text')?.value || '';
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('הדוח הועתק ללוח.', 'success');
+      });
+      document.getElementById('btn-close-fill-gap').addEventListener('click', () => document.getElementById('fill-gap-modal').classList.add('hidden'));
+      document.getElementById('btn-reset-all').addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_KEY);
+        state.calls = [];
+        state.fileName = '';
+        state.activeTab = 'summary';
+        document.getElementById('file-status').textContent = 'ממתין לאקסל • לחץ/גרור';
+        renderAll();
+        showToast('המערכת אופסה.', 'info');
+      });
+      document.getElementById('btn-save-snapshot').addEventListener('click', saveMorningSnapshot);
+      document.getElementById('btn-restore-snapshot').addEventListener('click', restoreMorningSnapshot);
+      document.getElementById('btn-export-pdf-tab').addEventListener('click', () => exportScheduleToPdf('tab'));
+      document.getElementById('btn-export-pdf-all').addEventListener('click', () => exportScheduleToPdf('all'));
+      document.getElementById('btn-print').addEventListener('click', () => exportScheduleToPdf('tab'));
+      document.getElementById('btn-copy-wa').addEventListener('click', copyWhatsAppForActiveTab);
+      document.getElementById('btn-sync-maps').addEventListener('click', () => syncTechRouteWithMaps(state.activeTab, null));
+      document.getElementById('btn-recalc-travel').addEventListener('click', () => { routeSyncToken++; recalculateTravelTimesForTech(state.activeTab, true); saveState(); renderAll(); showToast('זמני הנסיעה חושבו מחדש.', 'info'); });
+      document.getElementById('btn-reverse-route').addEventListener('click', () => reverseRouteForTech(state.activeTab));
+
+      document.querySelectorAll('[data-quick-time]').forEach(btn => {
+        btn.addEventListener('click', () => { document.getElementById('cfg-start-time').value = btn.dataset.quickTime; readConfigFromInputs(); saveState(); renderAll(); });
+      });
+
+      ['cfg-start-time', 'cfg-shift-end', 'cfg-traffic-factor', 'cfg-max-massage', 'cfg-dur-massage', 'cfg-dur-armchair', 'cfg-dur-sofa', 'cfg-dur-chairs', 'cfg-dur-check', 'cfg-sla-days', 'cfg-muhammad-auto', 'cfg-max-nissim', 'cfg-max-israel', 'cfg-max-yosef'].forEach(id => {
+        document.getElementById(id)?.addEventListener('change', () => { readConfigFromInputs(); saveState(); renderAll(); });
+      });
+
+      document.getElementById('search-input').addEventListener('input', renderAll);
+      document.getElementById('filter-sla').addEventListener('change', renderAll);
+      document.getElementById('btn-filter-issues').addEventListener('click', (e) => {
+        onlyIssuesFilter = !onlyIssuesFilter;
+        e.currentTarget.classList.toggle('bg-rose-600', onlyIssuesFilter);
+        e.currentTarget.classList.toggle('text-white', onlyIssuesFilter);
+        renderAll();
+      });
+
+      // Urgent modal
+      const urgentModal = document.getElementById('urgent-modal');
+      const lookupTicketInput = document.getElementById('urg-lookup-ticket');
+      const lookupAreaSelect = document.getElementById('urg-lookup-area');
+      const lookupCitySelect = document.getElementById('urg-lookup-city');
+      const ticketDatalist = document.getElementById('report-tickets-list');
+
+      const fillModalFromCall = (found) => {
+        if (!found) return;
+        document.getElementById('urg-ticket').value = found.ticketNo || '';
+        document.getElementById('urg-name').value = found.customerName || '';
+        document.getElementById('urg-city').value = found.city || '';
+        document.getElementById('urg-street').value = found.street || '';
+        document.getElementById('urg-phone').value = found.phone || '';
+        document.getElementById('urg-window').value = found.timeWindow || 'any';
+        document.getElementById('urg-duration').value = found.estMinutes || 45;
+        document.getElementById('urg-notes').value = [found.faultDesc, found.techNotes].filter(Boolean).join(' | ');
+        if (found.assignedTo && TECHS[found.assignedTo]) document.getElementById('urg-tech').value = found.assignedTo;
+      };
+
+      const populateLookupOptions = () => {
+        ticketDatalist.innerHTML = state.calls.map(c => `<option value="${c.ticketNo}">${c.sapId ? `SAP ${c.sapId} • ` : ''}${c.customerName || ''} - ${c.city || ''} (${c.area || ''})</option>`).join('');
+        const areas = [...new Set(state.calls.map(c => (c.area || '').trim()).filter(Boolean))].sort();
+        lookupAreaSelect.innerHTML = `<option value="">בחר אזור מהדוח...</option>` + areas.map(a => `<option value="${a}">${a}</option>`).join('');
+        const cities = [...new Set(state.calls.map(c => (c.city || '').trim()).filter(Boolean))].sort();
+        lookupCitySelect.innerHTML = `<option value="">בחר יישוב מהדוח...</option>` + cities.map(city => `<option value="${city}">${city}</option>`).join('');
+      };
+
+      document.getElementById('btn-apply-ticket-lookup').addEventListener('click', () => {
+        const q = (lookupTicketInput.value || '').trim();
+        if (!q) return;
+        const found = state.calls.find(c => String(c.ticketNo).trim() === q || String(c.sapId || '').trim() === q || String(c.ticketNo).includes(q) || String(c.sapId || '').includes(q));
+        if (!found) { showToast('לא נמצאה קריאה תואמת בדוח.', 'warning'); return; }
+        fillModalFromCall(found);
+        showToast(`נטענה קריאה #${found.ticketNo} מהדוח.`, 'info');
+      });
+
+      lookupAreaSelect.addEventListener('change', () => {
+        const area = lookupAreaSelect.value;
+        const cities = [...new Set(state.calls.filter(c => !area || (c.area || '').trim() === area).map(c => (c.city || '').trim()).filter(Boolean))].sort();
+        lookupCitySelect.innerHTML = `<option value="">בחר יישוב מהדוח...</option>` + cities.map(city => `<option value="${city}">${city}</option>`).join('');
+      });
+
+      lookupCitySelect.addEventListener('change', () => {
+        const city = lookupCitySelect.value;
+        if (!city) return;
+        document.getElementById('urg-city').value = city;
+      });
+
+      document.getElementById('btn-add-urgent').addEventListener('click', () => {
+        if (TECHS[state.activeTab]) document.getElementById('urg-tech').value = state.activeTab;
+        lookupTicketInput.value = '';
+        populateLookupOptions();
+        urgentModal.classList.remove('hidden');
+        lucide.createIcons();
+      });
+      const closeUrgent = () => urgentModal.classList.add('hidden');
+      document.getElementById('btn-close-urgent').addEventListener('click', closeUrgent);
+      document.getElementById('btn-cancel-urgent').addEventListener('click', closeUrgent);
+      document.getElementById('btn-save-urgent').addEventListener('click', () => {
+        const name = document.getElementById('urg-name').value.trim();
+        const city = document.getElementById('urg-city').value.trim();
+        if (!name || !city) { showToast('נא למלא שם לקוח ועיר.', 'warning'); return; }
+        routeSyncToken++;
+        const techId = document.getElementById('urg-tech').value;
+        const notes = document.getElementById('urg-notes').value.trim();
+        const phone = document.getElementById('urg-phone').value.trim();
+        const timeWindow = document.getElementById('urg-window').value || 'any';
+        const ticketVal = document.getElementById('urg-ticket').value.trim() || `URG-${Math.floor(1000 + Math.random() * 9000)}`;
+        const existingIdx = state.calls.findIndex(c => String(c.ticketNo).trim() === ticketVal);
+
+        if (existingIdx !== -1) {
+          const existing = state.calls[existingIdx];
+          const oldTech = existing.assignedTo;
+          existing.customerName = name;
+          existing.city = city;
+          existing.street = document.getElementById('urg-street').value.trim() || existing.street;
+          existing.phone = phone || existing.phone || '';
+          existing.timeWindow = timeWindow;
+          existing.estMinutes = Math.max(15, parseInt(document.getElementById('urg-duration').value, 10) || existing.estMinutes || 45);
+          existing.techNotes = notes ? `⚠️ דחוף/אילוץ: ${notes}` : `⚠️ דחוף/אילוץ: ${existing.techNotes || ''}`;
+          existing.assignedTo = techId;
+          existing.order = getTechCalls(techId).length;
+          existing.customDuration = true;
+          recalculateTravelTimesForTech(oldTech, true);
+          recalculateTravelTimesForTech(techId, true);
+        } else {
+          state.calls.push({
+            id: `URG_${Date.now()}`, ticketNo: ticketVal, sapId: 'אילוץ', daysFromLast: state.config.slaDays || 10,
+            area: lookupAreaSelect.value || '', city, street: document.getElementById('urg-street').value.trim(),
+            phone, timeWindow, greenLine: 'לא', customerName: name,
+            techNotes: notes ? `⚠️ דחוף/אילוץ: ${notes}` : '⚠️ לקוח דחוף / אילוץ',
+            openDate: new Date().toLocaleDateString('he-IL'), ticketAge: 0, daysInStatus: state.config.slaDays || 10,
+            faultDesc: notes || 'קריאה דחופה', itemGroup: '', coordStatus: 'pending', earlyMorning: false, locked: false,
+            estMinutes: Math.max(15, parseInt(document.getElementById('urg-duration').value, 10) || 45),
+            travelMinutes: 0, customDuration: true, customTravel: false, assignedTo: techId, order: getTechCalls(techId).length
+          });
+          recalculateTravelTimesForTech(techId, true);
+        }
+
+        state.activeTab = techId;
+        closeUrgent();
+        saveState();
+        renderAll();
+        showToast(`הלקוח הדחוף "${name}" שובץ לקו של ${TECHS[techId]?.name || 'יתרה להמשך'}.`, 'success');
+      });
+    }
+
+    function renderZoneCheckboxesForTech(techId, selectedZones) {
+      const container = document.getElementById(`cfg-zones-${techId}`);
+      if (!container) return;
+      const active = new Set(normalizeZoneList(selectedZones));
+      const slaLimit = Number(state.config.slaDays || 10);
+      const originCity = techId === 'nissim' ? (state.nissimBase || 'חריש') : (TECHS[techId]?.baseCity || 'ראש העין');
+      const originCoords = getCoords(originCity);
+
+      // חישוב לחץ אזורי (צפיפות קריאות + חריגות SLA) וקרבה למוצא הטכנאי
+      const statsByZone = new Map();
+      ZONE_ORDER.forEach(z => statsByZone.set(z, { count: 0, breaches: 0, score: 0, nearHome: false }));
+
+      (state.calls || []).forEach(c => {
+        const z = getRegionZone(c);
+        if (!statsByZone.has(z)) return;
+        const st = statsByZone.get(z);
+        st.count++;
+        if ((c.daysFromLast || 0) >= slaLimit) st.breaches++;
+      });
+
+      const ZONE_ANCHOR_COORDS = {
+        north: [32.70, 35.30], galil_elyon: [32.97, 35.50], galil_maaravi: [32.95, 35.15],
+        haifa: [32.79, 34.99], krayot: [32.84, 35.08], emakim: [32.65, 35.20],
+        tel_aviv: [32.08, 34.78], gush_dan_east: [32.09, 34.95], shomron: [32.14, 35.16],
+        sharon: [32.33, 34.90], jerusalem: [31.78, 35.20], shfelah: [31.92, 34.81],
+        south: [31.75, 34.62], far_south: [31.25, 34.79]
+      };
+
+      const orderedZones = ZONE_ORDER.slice().map(z => {
+        const st = statsByZone.get(z);
+        const zCoords = ZONE_ANCHOR_COORDS[z] || originCoords;
+        const distKm = haversineKm(originCoords, zCoords);
+        let affinity = 0;
+        if (techId === 'nissim') {
+          if (isNorthFamilyZone(z) || z === 'sharon') affinity += 4.5;
+          if (isSouthFamilyZone(z)) affinity -= 5;
+        } else {
+          if (distKm <= 35) affinity += 3.5;
+          if (z === 'gush_dan_east' || z === 'sharon' || z === 'shfelah') affinity += 2.5;
+          if (z === 'far_south') affinity -= 4;
+        }
+        st.nearHome = distKm <= 42 || (techId === 'nissim' && (isNorthFamilyZone(z) || z === 'sharon'));
+        st.score = st.count * 1.4 + st.breaches * 3.5 + affinity;
+        return { z, st };
+      }).sort((a, b) => (active.has(b.z) ? 1 : 0) - (active.has(a.z) ? 1 : 0) || b.st.score - a.st.score);
+
+      container.innerHTML = orderedZones.map(({ z, st }) => {
+        const isHot = st.score >= 7.5 && (st.count >= 2 || st.breaches >= 1);
+        const isVeryHot = st.breaches >= 2 || st.score >= 12;
+        const badgeCls = isVeryHot
+          ? 'bg-rose-50 border-rose-300 text-rose-900 ring-1 ring-rose-200'
+          : isHot
+            ? 'bg-amber-50 border-amber-300 text-amber-900'
+            : 'bg-slate-50 border-slate-200 text-slate-700';
+        const meta = (st.count || st.nearHome)
+          ? `<span class="text-[9px] font-extrabold opacity-80">${isHot ? '🔥' : '📍'}${st.count}${st.breaches ? `/${st.breaches}SLA` : ''}</span>`
+          : '';
+        return `
+          <label class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border hover:brightness-95 cursor-pointer select-none ${badgeCls}" title="${ZONE_LABELS[z]} • ${st.count} קריאות, ${st.breaches} חריגות SLA${st.nearHome ? ' • קרוב למוצא הטכנאי' : ''}">
+            <input type="checkbox" data-zone-tech="${techId}" value="${z}" ${active.has(z) ? 'checked' : ''} class="w-3 h-3 rounded text-blue-600" />
+            <span>${ZONE_LABELS[z]}</span>
+            ${meta}
+          </label>
+        `;
+      }).join('');
+
+      if (!container.dataset.zoneBound) {
+        container.dataset.zoneBound = '1';
+        container.addEventListener('change', (e) => {
+          if (e.target && e.target.matches('input[type="checkbox"]')) {
+            readConfigFromInputs();
+            saveState();
+            renderBanner();
+            if (zoneRebuildTimer) clearTimeout(zoneRebuildTimer);
+            zoneRebuildTimer = setTimeout(() => {
+              if (!state.calls.length) return;
+              buildSmartRoutes();
+              if (['nissim', 'israel', 'yosef'].includes(techId)) {
+                state.activeTab = techId;
+                renderAll();
+              }
+            }, 220);
+          }
+        });
+      }
+    }
+
+    function computeReportDiff(newCalls) {
+      try {
+        const raw = localStorage.getItem(PREV_REPORT_KEY);
+        if (!raw) return null;
+        const prev = JSON.parse(raw);
+        if (!Array.isArray(prev) || !prev.length) return null;
+        const prevMap = new Map(prev.map(p => [String(p.ticketNo), Number(p.daysFromLast || 0)]));
+        const newMap = new Map(newCalls.map(c => [String(c.ticketNo), Number(c.daysFromLast || 0)]));
+        let added = 0, removed = 0, slaJumped = 0;
+        newMap.forEach((days, t) => { if (!prevMap.has(t)) added++; else if (days > prevMap.get(t)) slaJumped++; });
+        prevMap.forEach((_, t) => { if (!newMap.has(t)) removed++; });
+        return { added, removed, slaJumped, comparedAt: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) };
+      } catch (e) { return null; }
+    }
+
+    function saveMorningSnapshot() {
+      const snap = {
+        savedAt: new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }),
+        assignments: state.calls.map(c => ({ id: c.id, ticketNo: c.ticketNo, assignedTo: c.assignedTo, order: c.order }))
+      };
+      state.snapshot = snap;
+      try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap)); } catch (e) {}
+      saveState();
+      renderDiffStrip();
+      showToast('Snapshot בוקר נשמר בהצלחה.', 'success');
+    }
+
+    function restoreMorningSnapshot() {
+      if (!state.snapshot || !Array.isArray(state.snapshot.assignments)) {
+        showToast('לא נמצא Snapshot שמור לשחזור.', 'warning');
+        return;
+      }
+      routeSyncToken++;
+      const map = new Map(state.snapshot.assignments.map(a => [a.id, a]));
+      state.calls.forEach(c => {
+        const prev = map.get(c.id);
+        if (prev) { c.assignedTo = prev.assignedTo; c.order = prev.order; }
+      });
+      ['nissim', 'israel', 'yosef', 'muhammad'].forEach(tid => recalculateTravelTimesForTech(tid, true));
+      saveState();
+      renderAll();
+      showToast(`השיבוץ שוחזר ל-Snapshot מהשעה ${state.snapshot.savedAt}.`, 'success');
+    }
+
+    function exportScheduleToPdf(mode = 'tab') {
+      if (!state.calls.length) { showToast('אין נתונים לייצוא ל-PDF.', 'warning'); return; }
+      const header = document.getElementById('print-header');
+      const dateStr = new Date().toLocaleDateString('he-IL');
+      if (mode === 'all') {
+        document.body.classList.remove('print-single-tab');
+        header.innerHTML = `<div class="text-lg font-black">סידור עבודה יומי — כל הצוות (${dateStr})</div><div class="text-xs text-slate-600">קובץ: ${state.fileName || 'דוח אקסל'} • סה"כ קריאות: ${state.calls.length}</div>`;
+        const prevTab = state.activeTab;
+        state.activeTab = 'summary';
+        renderAll();
+        window.print();
+        state.activeTab = prevTab;
+        renderAll();
+      } else {
+        document.body.classList.add('print-single-tab');
+        const techName = TECHS[state.activeTab]?.name || 'סיכום יומי';
+        const origin = state.activeTab === 'nissim'
+          ? (state.nissimBase || 'חריש')
+          : state.activeTab === 'muhammad'
+            ? (state.muhammadBase || 'ירושלים')
+            : (TECHS[state.activeTab]?.baseCity || '-');
+        header.innerHTML = `<div class="text-lg font-black">קו שירות — ${techName} (${dateStr})</div><div class="text-xs text-slate-600">מוצא: ${origin} • יעד סיום: ${state.config.shiftEndTime || '17:30'}</div>`;
+        window.print();
+      }
+      showToast('נפתחה תצוגת PDF — בחר "שמור כ-PDF".', 'info');
+    }
+
+    function toggleLockCall(id) { const c = state.calls.find(x => x.id === id); if (c) { c.locked = !c.locked; saveState(); renderAll(); } }
+    function toggleEarlyMorning(id) { const c = state.calls.find(x => x.id === id); if (c) { c.earlyMorning = !c.earlyMorning; saveState(); renderAll(); } }
+
+    function copyTicketAndSap(id) {
+      const c = state.calls.find(x => x.id === id);
+      if (!c) return;
+      const ta = document.createElement('textarea');
+      ta.value = `#${c.ticketNo}${c.sapId ? ` | SAP ${c.sapId}` : ''} | ${c.customerName || ''} | ${c.city || ''} ${c.street || ''}`.trim();
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      showToast('פרטי הפניה הועתקו.', 'success');
+    }
+
+    function updateCoordStatus(id, status) { const c = state.calls.find(x => x.id === id); if (c) { c.coordStatus = status; saveState(); renderBanner(); } }
+
+    function moveCallOrder(id, dir) {
+      routeSyncToken++;
+      const c = state.calls.find(x => x.id === id);
+      if (!c) return;
+      const list = getTechCalls(c.assignedTo);
+      const idx = list.findIndex(x => x.id === id);
+      const targetIdx = idx + dir;
+      if (idx === -1 || targetIdx < 0 || targetIdx >= list.length) return;
+      [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
+      list.forEach((item, i) => { item.order = i; });
+      recalculateTravelTimesForTech(c.assignedTo, true);
+      saveState(); renderAll();
+    }
+
+    function reassignCall(id, newTechId) {
+      routeSyncToken++;
+      const c = state.calls.find(x => x.id === id);
+      if (!c || !TECHS[newTechId]) return;
+      const oldTech = c.assignedTo;
+      c.assignedTo = newTechId;
+      c.order = getTechCalls(newTechId).length;
+      recalculateTravelTimesForTech(oldTech, true);
+      recalculateTravelTimesForTech(newTechId, true);
+      saveState(); renderAll();
+      showToast(`קריאה #${c.ticketNo} הועברה ל-${TECHS[newTechId].name}.`, 'info');
+    }
+
+    function updateCallDuration(id, val) { const c = state.calls.find(x => x.id === id); if (c) { c.estMinutes = Math.max(5, parseInt(val, 10) || 30); c.customDuration = true; saveState(); renderBanner(); renderKpis(); } }
+    function updateCallTravel(id, val) { const c = state.calls.find(x => x.id === id); if (c) { c.travelMinutes = Math.max(0, parseInt(val, 10) || 0); c.customTravel = true; saveState(); renderBanner(); renderKpis(); } }
+
+    document.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
